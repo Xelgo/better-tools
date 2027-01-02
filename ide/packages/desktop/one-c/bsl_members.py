@@ -1,6 +1,6 @@
 """Complete the attested name lists in a private copy of the installed help."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from hashlib import sha256
 from html import unescape
 import json
@@ -17,60 +17,88 @@ def key(name):
 
 
 def owners(types):
-    # Full names win over the prefix of a parameterized type, in either language.
+    # As in the analyzer, an ambiguous exact name cannot fall back to a prefix.
+    counts = Counter(key(item["english_name"]) for item in types)
     full, heads = {}, {}
     for item in types:
-        canonical = item["english_name"] or item["name"]
-        for name in (item["name"], item["english_name"]):
-            if name:
-                folded = key(name)
-                full.setdefault(folded, canonical)
-                if "." in folded:
-                    heads.setdefault(folded.partition(".")[0], canonical)
+        canonical = item["english_name"]
+        unique = canonical if counts[key(canonical)] == 1 else None
+        prefixes = set()
+        for folded in {key(item["name"]), key(canonical)} - {""}:
+            full[folded] = None if folded in full else unique
+            head, dot, _ = folded.partition(".")
+            if dot and head:
+                prefixes.add(head)
+        for head in prefixes:
+            heads[head] = None if head in heads else unique
     return heads | full
+
+
+def surface_hash(sections):
+    # Count duplicates and distinguish a method from a property of the same name.
+    names = [section + ":" + name.casefold() for section, items in sections.items() for name in items]
+    return sha256("\n".join(sorted(names)).encode()).hexdigest()
+
+
+def candidates(actual, additions):
+    names = {item[field].casefold() for item in actual for field in ("name", "english_name")}
+    aliases = {item["name"].casefold(): item for item in actual}
+    for member in additions:
+        if member["english_name"].casefold() not in names:
+            # Keep the installed description and signature under BOTH English names.
+            original = aliases.get(member["name"].casefold())
+            yield dict(original, english_name=member["english_name"]) if original else member
+
+
+def section_names(records, overlays):
+    names = []
+    aliases = Counter()
+    for item in records:
+        names.append((item["english_name"] or item["name"]).casefold())
+        aliases.update({item["name"].casefold(), item["english_name"].casefold()})
+    for overlay in overlays:
+        if not aliases[overlay.casefold()]:
+            names.append(overlay.casefold())
+    # A second record with the same spelling in either language makes the
+    # analyzer's lookup ambiguous, even if the English list alone looks right.
+    if any(aliases[name] > 1 for name in names):
+        return None
+    return names
 
 
 def complete(data, expected):
     types = owners(data["types"])
     if not types:
         raise ValueError
+    have = defaultdict(list)
+    last = {"methods": 0, "properties": 0}
+    for section in last:
+        for item in data[section]:
+            last[section] = max(last[section], item["id"])
+            have[key(item["type_name"]), section].append(item)
+
+    incomplete = set(expected)
     changed = False
-    incomplete = set()
-    for section in ("methods", "properties"):
-        records = data[section]
-        have = defaultdict(list)
-        last = 0
-        for item in records:
-            last = max(last, item["id"])
-            have[key(item["type_name"])].append(item)
-        for name, members in expected.items():
-            canonical = types.get(key(name))
-            if not canonical:
-                incomplete.add(name)
-                continue
-            actual = have[key(canonical)]
-            names = defaultdict(set)
-            for index, item in enumerate(actual):
-                for field in ("name", "english_name"):
-                    names[item[field].casefold()].add(index)
-            matched = set()
-            for english in OVERLAYS.get((name, section), ()):
-                matched.update(names.get(english.casefold(), ()))
-            for russian, english in members[section]:
-                # Two English names can share a Russian spelling. The attestation
-                # resolves each English name separately, so keep both records.
-                hits = names.get(english.casefold())
-                if not hits:
-                    last += 1
-                    records.append(dict(id=last, type_name=canonical, name=russian, english_name=english))
-                    changed = True
-                elif len(hits) != 1 or matched.intersection(hits):
-                    incomplete.add(name)
-                else:
-                    matched.update(hits)
-            # Never drop an extra installed name to make the lists match.
-            if len(matched) != len(actual):
-                incomplete.add(name)
+    for name, spec in expected.items():
+        canonical = types.get(key(name))
+        if not canonical:
+            continue
+        additions, surface = {}, {}
+        for section in last:
+            actual = have[key(canonical), section]
+            additions[section] = list(candidates(actual, spec.get(section, ())))
+            surface[section] = section_names(actual + additions[section], OVERLAYS.get((name, section), ()))
+        # Leave the whole type alone on an unknown gap, duplicate or extra member.
+        if None in surface.values() or surface_hash(surface) != spec["sha256"]:
+            continue
+        incomplete.remove(name)
+        # The analyzer needs even newer members for exact matching. On older
+        # platforms it will not report use of those unavailable members.
+        for section, items in additions.items():
+            for item in items:
+                last[section] += 1
+                data[section].append(dict(item, id=last[section], type_name=canonical))
+                changed = True
     return changed, sorted(incomplete)
 
 

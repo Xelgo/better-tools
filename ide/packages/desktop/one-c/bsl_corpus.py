@@ -1,24 +1,26 @@
 """Private, versioned platform help for the pinned analyzer. Never edit auto/current."""
 
-from contextlib import ExitStack, suppress
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
+from uuid import uuid4
 
 from bsl_help import acquire, archives, digest, matches, package, shared_cache, startup_cache
 from language import tr
 from platform_paths import build_number
 from reader_processes import start_service, stop_service
-from storage import checked, file_version, temporary_directory
+from storage import _publish_write, checked, exclusive_lock, profile, temporary_directory
 
 MEMBERS_VERSION = "0.4.11"
-CORRECTION = "names-1"
+CORRECTION = "names-2"
 DATA = "platform_data.json"
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError)
 
@@ -28,6 +30,7 @@ class Corpus:
     folder: Path
     version: str
     incomplete: frozenset
+    lease: ExitStack = field(default_factory=ExitStack, compare=False, repr=False)
 
 
 def run(args, stopped):
@@ -52,27 +55,87 @@ def run(args, stopped):
 
 def manifest(folder, version):
     info = json.loads(checked(folder / "manifest.json").read_bytes())
-    if (info["schema_version"] != 1 or info.get("corpus_file", DATA) != DATA
+    fields = {"schema_version", "corpus_file", "corpus_id", "extractor_version", "platform_version", "sha256"}
+    if (not isinstance(info, dict) or info.keys() - fields or type(info["schema_version"]) is not int
+            or info["schema_version"] != 1 or info.get("corpus_file", DATA) != DATA
             or not isinstance(info["corpus_id"], str) or not isinstance(info["extractor_version"], str)
             or info["platform_version"] != version or not re.fullmatch("[0-9a-f]{64}", info["sha256"])):
         raise ValueError
     return info
 
 
-def stamp(folder):
-    # The analyzer verifies the full SHA-256 itself. Do not reread a large corpus on startup.
-    stat = file_version(checked(folder / DATA))
-    if not stat or not stat[2]:
-        raise ValueError
-    return [digest(checked(folder / "manifest.json")), *stat]
+def owner(folder):
+    return ["BetterTools", folder.parent.name, folder.name]
+
+
+@contextmanager
+def lease(folder):
+    marker = checked(folder / ("use-" + uuid4().hex))
+    with exclusive_lock(marker, ""):
+        yield
+    with suppress(OSError):
+        marker.unlink()
 
 
 def ready(folder, version):
+    # A rejected external package can still return a successful initialize.
+    # Verify bytes, even when size and timestamps have not changed.
     with suppress(*ERRORS):
         record = json.loads(checked(folder / "ready").read_bytes())
-        if record["stamp"] == stamp(folder):
-            manifest(folder, version)
-            return Corpus(folder, version, frozenset(record["incomplete"]))
+        if record["owner"] != owner(folder) or record["manifest"] != digest(checked(folder / "manifest.json")):
+            return None
+        if digest(checked(folder / DATA)) != manifest(folder, version)["sha256"]:
+            return None
+        current = Corpus(folder, version, frozenset(record["incomplete"]))
+        current.lease.enter_context(lease(folder))
+        return current
+
+
+def removable(folder):
+    # Called only under the cache's initialize.lock. No new readers can join.
+    record = json.loads(checked(folder / "ready").read_bytes())
+    if record.get("owner") != owner(folder):
+        return False
+    for path in folder.iterdir():
+        info = checked(path).lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+        if re.fullmatch("use-[0-9a-f]{32}", path.name) and not info.st_size:
+            # A crashed reader leaves an empty marker. Windows cannot remove an open lock.
+            with exclusive_lock(path, ""):
+                if not os.path.samestat(info, path.stat()):
+                    return False
+        elif path.name not in ("ready", "manifest.json", DATA, "NOTICE.md"):
+            return False
+    return True
+
+
+def prune(current):
+    root = checked(profile() / "tools/bsl-analyzer/platform-help")
+    for cache in root.iterdir():
+        if not re.fullmatch("[0-9a-f]{32}", cache.name):
+            continue
+        with suppress(*ERRORS):
+            lock = checked(cache / "initialize.lock")
+            if not lock.is_file() or lock.stat().st_nlink != 1:
+                continue
+            with exclusive_lock(lock, ""):
+                for path in cache.iterdir():
+                    if path != current and re.fullmatch("names-[0-9]+", path.name):
+                        with suppress(*ERRORS):
+                            if removable(checked(path)):
+                                shutil.rmtree(path)
+
+
+@contextmanager
+def staging(shared):
+    # Windows must inherit the profile ACL even when first run elevated.
+    stage = checked(shared / ("stage-" + uuid4().hex))
+    stage.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        yield stage
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def base_package(shared, local, hashes, version):
@@ -107,7 +170,6 @@ def build(base, executable, platform, version, work, output, stopped):
         pack("--corpus", fixed, output)
     else:
         # The Electron module has no CLI. Only reuse a verified v1 cache of the same release.
-        import shutil
         output.mkdir()
         shutil.copyfile(fixed, output / DATA)
         info.update(corpus_id=CORRECTION + "-" + version, sha256=digest(output / DATA))
@@ -116,7 +178,8 @@ def build(base, executable, platform, version, work, output, stopped):
     if digest(output / DATA) != info["sha256"]:
         raise ValueError
     incomplete = json.loads((work / "incomplete.json").read_bytes())
-    record = dict(stamp=stamp(output), incomplete=incomplete)
+    record = dict(owner=owner(output.parent.parent / CORRECTION),
+                  manifest=digest(output / "manifest.json"), incomplete=incomplete)
     (output / "ready").write_text(json.dumps(record), encoding="ascii")
     if os.name != "nt":
         output.chmod(0o700)
@@ -124,38 +187,49 @@ def build(base, executable, platform, version, work, output, stopped):
             file.chmod(0o600)
 
 
+def supported(version):
+    return (bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version or ""))
+            and tuple(map(int, version.split(".")[:3])) >= (8, 3, 27))
+
+
 def prepare(local, release, executable, stopped, waiting, preparing, *, install=None):
-    if release != MEMBERS_VERSION or not local or not (pair := archives()):
+    if not local:
+        return None
+    pair = archives() if release == MEMBERS_VERSION else None
+    version = build_number(pair[0].parent) if pair else ""
+    if not supported(version):
+        with suppress(*ERRORS):
+            prune(None)
         return None
     platform = pair[0].parent
-    version = build_number(platform)
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version):
-        return None
     shared, hashes = shared_cache(release, pair)
     if not shared:
         return None
-    # shared already keys on both versions, archive paths and content hashes.
+    # shared keys on both versions, archive paths and content hashes.
     target = checked(shared / CORRECTION)
-    if current := ready(target, version):
-        return current
+    with suppress(*ERRORS):
+        prune(target)
     with ExitStack() as stack:
         if not acquire(stack, shared, stopped, waiting):
             return None
         if current := ready(target, version):
             return current
+        if target.exists() and not removable(target):
+            return None
         preparing()
         base = base_package(shared, local, hashes, version)
         if not base and not executable and install and install.asset and install.installed():
             executable = install.path
-        with temporary_directory(ignore_cleanup_errors=True) as work, \
-                TemporaryDirectory(dir=shared, ignore_cleanup_errors=True) as stage:
-            output = Path(stage) / "new"
+        with temporary_directory(ignore_cleanup_errors=True) as work, staging(shared) as stage:
+            output = stage / "new"
             build(base, executable, platform, version, Path(work), output, stopped)
             if stopped.is_set():
                 return None
             if target.exists():
-                checked(target).rename(Path(stage) / "old")
-            output.rename(target)
+                if not removable(checked(target)):
+                    return None
+                _publish_write(target, stage / "old")
+            _publish_write(output, target)
         return ready(target, version)
 
 
@@ -180,6 +254,9 @@ def initialize(server, executable, local, release):
         try:
             cli = executable if server.provider == "upstream" else None
             server.corpus = prepare(local, pinned, cli, stopped, waiting, preparing, install=server.install)
+            if server.corpus and stopped.is_set():
+                server.corpus.lease.close()
+                return None
             if server.corpus:
                 server.help_dir = local
                 return server._initialize(executable)

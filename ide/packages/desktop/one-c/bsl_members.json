@@ -1,782 +1,441 @@
 {
   "DOMNodeType": {
-    "methods": [],
-    "properties": [
-      ["Атрибут","Attribute"], ["СекцияCDATA","CDATASection"], ["Комментарий","Comment"], ["Документ","Document"],
-      ["ФрагментДокумента","DocumentFragment"], ["ОпределениеТипаДокумента","DocumentType"], ["Элемент","Element"], ["Сущность","Entity"],
-      ["СсылкаНаСущность","EntityReference"], ["Нотация","Notation"], ["ИнструкцияОбработки","ProcessingInstruction"], ["Текст","Text"],
-      ["ПространствоИменXPath","XPathNamespace"]
-    ]
+    "sha256": "c61e479b2719ac5457b7ff76b9c0832bf3857431e98e74aec242853ed1b15922"
   },
   "ОбработкаОбъект": {
-    "methods": [
-      ["ПроверитьЗаполнение","CheckFilling"], ["ПолучитьФорму","GetForm"], ["ПолучитьМакет","GetTemplate"], ["Метаданные","Metadata"]
-    ],
+    "sha256": "86bf5af868454b472b320e7d4a501727656b69a7443996ed42270a2bb2ceb7ba",
     "properties": [
-      ["ИмяРеквизита","AttributeName"], ["ИмяТабличнойЧасти","TabularSectionName"], ["ЭтотОбъект","ThisObject"]
+      {
+        "name": "ИмяРеквизита",
+        "english_name": "AttributeName"
+      },
+      {
+        "name": "ИмяТабличнойЧасти",
+        "english_name": "TabularSectionName"
+      }
     ]
   },
   "ОтчетОбъект": {
-    "methods": [
-      ["ПроверитьЗаполнение","CheckFilling"], ["СкомпоноватьРезультат","ComposeResult"], ["ПолучитьФорму","GetForm"], ["ПолучитьФормуНастроек","GetSettingsForm"],
-      ["ПолучитьМакет","GetTemplate"], ["Метаданные","Metadata"]
-    ],
-    "properties": [
-      ["СхемаКомпоновкиДанных","DataCompositionSchema"], ["КомпоновщикНастроек","SettingsComposer"]
-    ]
+    "sha256": "051be0d82b5f1189b94f5021d9b430bbf810b547af037fd9f78c72db629a075f"
   },
   "Form": {
-    "methods": [
-      ["УстановитьДействие","SetAction"], ["ПроверитьЗаполнение","CheckFilling"], ["ПолучитьДействие","GetAction"], ["ОткрытьМодально","DoModal"],
-      ["ПодключитьОбработчикОжидания","AttachIdleHandler"], ["Открыть","Open"], ["Открыта","IsOpen"], ["ОтключитьОбработчикОжидания","DetachIdleHandler"],
-      ["ОтключитьОбработчикИзмененияДанных","DetachDataChangeHandler"], ["ОповеститьОЗаписиНовогоОбъекта","NotifyWriteNewObject"], ["ОповеститьОВыборе","NotifyChoice"], ["ОткрытьСправкуФормы","OpenFormHelp"],
-      ["ОповеститьОбАктивизацииОбъекта","NotifyActivateObject"], ["Обновить","Refresh"], ["Закрыть","Close"], ["ВыбратьИзМеню","ChooseFromMenu"],
-      ["ВводДоступен","IsInputAvailable"], ["Активизировать","Activate"], ["ПодключитьОбработчикИзмененияДанных","AttachDataChangeHandler"], ["ВыбратьИзСписка","ChooseFromList"]
-    ],
-    "properties": [
-      ["РазрешитьСостояниеПрячущееся","AllowAutohideState"], ["РазрешитьЗакрытие","AllowClose"], ["РазрешитьСостояниеПрикрепленное","AllowDockedState"], ["РазрешитьСостояниеСвободное","AllowFloatState"],
-      ["РазрешитьСоединятьОкно","AllowJoinWindow"], ["РазрешитьСостояниеОбычное","AllowNormalState"], ["АвтоЗаголовок","AutoTitle"], ["Заголовок","Caption"],
-      ["КартинкаЗаголовка","CaptionPicture"], ["ИзменятьСпособОтображенияОкна","ChangeWindowAppearanceMode"], ["НачальноеЗначениеВыбора","ChoiceInitialValue"], ["РежимВыбора","ChoiceMode"],
-      ["ЗакрыватьПриВыборе","CloseOnChoice"], ["ЗакрыватьПриЗакрытииВладельца","CloseOnOwnerClose"], ["СоединяемоеОкно","ConnectableWindow"], ["ЭлементыФормы","Controls"],
-      ["ТекущийЭлемент","CurrentControl"], ["РежимРабочегоСтола","DesktopMode"], ["ПоведениеКлавишиEnter","EnterKeyBehavior"], ["ВладелецФормы","FormOwner"],
-      ["Высота","Height"], ["МодальныйРежим","ModalMode"], ["Модифицированность","Modified"], ["МножественныйВыбор","MultipleChoice"],
-      ["Панель","Panel"], ["ТолькоПросмотр","ReadOnly"], ["ИзменениеРазмера","SizeChange"], ["Стиль","Style"],
-      ["ЭтаФорма","ThisForm"], ["КлючУникальности","UniqueKey"], ["Ширина","Width"], ["СпособОтображенияОкна","WindowAppearanceMode"],
-      ["ПоложениеПрикрепленногоОкна","WindowDockLocation"], ["ПоложениеОкна","WindowLocation"], ["КлючСохраненияПоложенияОкна","WindowOptionsKey"], ["ИмяСохраненияПоложенияОкна","WindowOptionsName"],
-      ["СостояниеОкна","WindowState"]
-    ]
+    "sha256": "cea927c8c3fc71ee81546a009ac54bfbeb78f5dc443d15a655dccea284fba84f"
   },
   "Catalog item form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["Автонумерация","Autonumeration"], ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"], ["ИспользованиеДляГруппИЭлементов","UseForFoldersAndItems"]
-    ]
+    "sha256": "a66ccf7291b187ea752380c43a23bceaf75ec226d46b003621cfeb80d41245be"
   },
   "Catalog list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрВыборПоВладельцу","ChoiceByOwnerParameter"], ["ПараметрВыборГруппИЭлементов","ChoiceFoldersAndItemsParameter"], ["ПараметрТекущаяСтрока","CurrentLineParameter"], ["ПараметрОтборПоВладельцу","FilterByOwnerParameter"]
-    ]
+    "sha256": "f166bd99d323a860a72f1bb59429980539130f965ea89f36d09e4a69837470dd"
   },
   "Enumeration list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "Constant form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": []
+    "sha256": "400e5c753bc120e37d7b00b763456c433bd90c9f8b6f1889ae4782569a167108"
   },
   "Data processor form extension": {
-    "methods": [],
-    "properties": [
-      ["ВосстанавливатьЗначенияПриОткрытии","RestoreValuesOnOpen"]
-    ]
+    "sha256": "2052b10214e8de54d217da7bcffdf50d48423b517b81c7e59a2466df2aa6c8c2"
   },
   "Document form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["АвтоВремя","AutoTime"], ["Автонумерация","Autonumeration"], ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"],
-      ["ПриЗаписиПерепроводить","RepostOnWrite"], ["ИспользоватьРежимПроведения","UsePostingMode"]
-    ]
+    "sha256": "24abefb45ecf273921f10ac141702a44a92f7446765045cd788d3c5f11d49e93"
   },
   "Document list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "Document journal form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "Information register record form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["ПараметрОбъектКопирования","CopyingObjectParameter"]
-    ]
+    "sha256": "99db03b385d4eb8a5ef3990c7c48450e025650e10b7def0b491c8aec80aa2a21"
   },
   "Information register record list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"], ["ПараметрОтборПоИзмерению","FilterByDimensionParameter"], ["ПараметрОтборПоРегистратору","FilterByRecorderParameter"]
-    ]
+    "sha256": "97c0e6844a1845b64e05b037288fa34645fc07c7d062888c575ae57674c97c9c"
   },
   "Information register record set form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": []
+    "sha256": "400e5c753bc120e37d7b00b763456c433bd90c9f8b6f1889ae4782569a167108"
   },
   "Filter criterion form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрОтборПоЗначению","FilterByValueParameter"]
-    ]
+    "sha256": "5ece0fd39cf9115b2289d705c02eea86fea8275cd8ff1052d4d583d82b58fcd8"
   },
   "Accumulation register record list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"], ["ПараметрОтборПоРегистратору","FilterByRecorderParameter"]
-    ]
+    "sha256": "c3f6236874d699a1fd83780b995a751186a16abdb89b9286412ad12f0ec9c9ff"
   },
   "Accumulation register record set form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": []
+    "sha256": "400e5c753bc120e37d7b00b763456c433bd90c9f8b6f1889ae4782569a167108"
   },
   "Report form extension": {
-    "methods": [],
-    "properties": [
-      ["ДанныеРасшифровки","DetailsData"], ["РезультатОтчета","ReportResult"], ["ВосстанавливатьЗначенияПриОткрытии","RestoreValuesOnOpen"]
-    ]
+    "sha256": "03a9ca06293f3be2ad0b8a56c09fbf69ed09563b9d459e33519412178af8199d"
   },
   "Characteristic type item form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["Автонумерация","Autonumeration"], ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"], ["ИспользованиеДляГруппИЭлементов","UseForFoldersAndItems"]
-    ]
+    "sha256": "a66ccf7291b187ea752380c43a23bceaf75ec226d46b003621cfeb80d41245be"
   },
   "Characteristic type list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрВыборГруппИЭлементов","ChoiceFoldersAndItemsParameter"], ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "98a9a945c083c29223ca85773aa882e570a43ab5e793c54f5a4abf7a42c0c71e"
   },
   "Chart of accounts item form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"]
-    ]
+    "sha256": "1dfd3f522f7426a69ea7a677b5d322628d1e08f3846540cf8b996f693adcc11f"
   },
   "Chart of accounts list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "Accounting register record list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"], ["ПараметрОтборПоРегистратору","FilterByRecorderParameter"]
-    ]
+    "sha256": "c3f6236874d699a1fd83780b995a751186a16abdb89b9286412ad12f0ec9c9ff"
   },
   "Accounting register record set form extension": {
-    "methods": [
-      ["Обновить","Refresh"], ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": []
+    "sha256": "a4ae71c496e14314d74db7412c77272e14845d645af01dc5a25ddb41acf28ade"
   },
   "Calculation type form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"]
-    ]
+    "sha256": "1dfd3f522f7426a69ea7a677b5d322628d1e08f3846540cf8b996f693adcc11f"
   },
   "Calculation type list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "Calculation register record list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"], ["ПараметрОтборПоРегистратору","FilterByRecorderParameter"]
-    ]
+    "sha256": "c3f6236874d699a1fd83780b995a751186a16abdb89b9286412ad12f0ec9c9ff"
   },
   "Calculation register record set form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": []
+    "sha256": "400e5c753bc120e37d7b00b763456c433bd90c9f8b6f1889ae4782569a167108"
   },
   "Node form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"]
-    ]
+    "sha256": "1dfd3f522f7426a69ea7a677b5d322628d1e08f3846540cf8b996f693adcc11f"
   },
   "Node list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "Business process list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "Business process object form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["Автонумерация","Autonumeration"], ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"]
-    ]
+    "sha256": "4f014be3486b8c824de45c393a4443e70f39c20ab40fd80b4b6bab2b939a7df3"
   },
   "Task form extension": {
-    "methods": [
-      ["ЗаписатьВФорме","WriteInForm"]
-    ],
-    "properties": [
-      ["Автонумерация","Autonumeration"], ["ПараметрОснование","BasisParameter"], ["ПараметрОбъектКопирования","CopyingObjectParameter"]
-    ]
+    "sha256": "4f014be3486b8c824de45c393a4443e70f39c20ab40fd80b4b6bab2b939a7df3"
   },
   "Task list form extension": {
-    "methods": [],
-    "properties": [
-      ["ПараметрТекущаяСтрока","CurrentLineParameter"]
-    ]
+    "sha256": "db44dcf4acbde7a52191f367110c2e31e8d14095d3ae8a1f09d09f8b328e77ca"
   },
   "QueryBuilder": {
-    "methods": [
-      ["ПолучитьЗапрос","GetQuery"], ["ЗаполнитьНастройки","FillSettings"], ["Выполнить","Execute"], ["НастроитьРасшифровку","InitDetails"]
-    ],
-    "properties": [
-      ["ДоступныеПоля","AvailableFields"], ["ИсточникДанных","DataSource"], ["Измерения","Dimensions"], ["Отбор","Filter"],
-      ["Порядок","Order"], ["Параметры","Parameters"], ["ДобавлениеПредставлений","PresentationAdding"], ["Результат","Result"],
-      ["ВыбранныеПоля","SelectedFields"], ["Текст","Text"]
-    ]
+    "sha256": "f9b866f6e6dd5806c429e5adf7e5fee80fea57b3cb4757deeea7f04735160714"
   },
   "DataCompositionSettings": {
-    "methods": [
-      ["ПолучитьИдентификаторПоОбъекту","GetIDByObject"], ["ОчиститьУсловноеОформлениеЭлемента","ClearItemConditionalAppearance"], ["ОчиститьПорядокЭлемента","ClearItemOrder"], ["ОчиститьПараметрыВыводаЭлемента","ClearItemOutputParameters"],
-      ["ОчиститьВыборЭлемента","ClearItemSelection"], ["НастройкиЭлемента","ItemSettings"], ["НаличиеУсловногоОформленияУЭлемента","HasItemConditionalAppearance"], ["НаличиеПараметровВыводаУЭлемента","HasItemOutputParameters"],
-      ["ПолучитьОбъектПоИдентификатору","GetObjectByID"], ["НаличиеВыбораУЭлемента","HasItemSelection"], ["НаличиеПорядкаУЭлемента","HasItemOrder"], ["ОчиститьОтборЭлемента","ClearItemFilter"],
-      ["НаличиеОтбораУЭлемента","HasItemFilter"]
-    ],
-    "properties": [
-      ["ДоступныеПоляДополнительныхОтборов","AdditionalFilterAvailableFields"], ["ДополнительныеСвойства","AdditionalProperties"], ["ДоступныеОбъекты","AvailableObjects"], ["УсловноеОформление","ConditionalAppearance"],
-      ["ПараметрыДанных","DataParameters"], ["ДоступныеПоляПараметровДанных","DataParametersAvailableFields"], ["Отбор","Filter"], ["ДоступныеПоляОтбора","FilterAvailableFields"],
-      ["ДоступныеПоляГруппировок","GroupAvailableFields"], ["Порядок","Order"], ["ДоступныеПоляПорядка","OrderAvailableFields"], ["ПараметрыВывода","OutputParameters"],
-      ["Родитель","Parent"], ["Выбор","Selection"], ["ДоступныеПоляВыбора","SelectionAvailableFields"], ["Структура","Structure"],
-      ["ДоступныеПоляОтбораЭлементовСтруктуры","StructureItemsFilterAvailableFields"], ["ПользовательскиеПоля","UserFields"]
-    ]
+    "sha256": "94f909f24c7fff5a0a0d67aebcae42f53e869229cbf54546a1dbd9aaeefeae81"
   },
   "PointInTime": {
-    "methods": [
-      ["Сравнить","Compare"]
-    ],
-    "properties": [
-      ["Дата","Date"], ["Ссылка","Ref"]
-    ]
+    "sha256": "5eee68e6fad934ce46e9cdb31886ef9f2325abab415497bc30f500db13185a6f"
   },
   "HTTPConnection": {
-    "methods": [
-      ["УдалитьАсинх","DeleteAsync"], ["Удалить","Delete"], ["ПолучитьЗаголовкиАсинх","HeadAsync"], ["ПолучитьЗаголовки","Head"],
-      ["ОтправитьДляОбработки","Post"], ["Получить","Get"], ["ИзменитьАсинх","PatchAsync"], ["ОтправитьДляОбработкиАсинх","PostAsync"],
-      ["Изменить","Patch"], ["ПолучитьАсинх","GetAsync"], ["Записать","Put"], ["ВызватьHTTPМетодАсинх","CallHTTPMethodAsync"],
-      ["ЗаписатьАсинх","PutAsync"], ["ВызватьHTTPМетод","CallHTTPMethod"]
-    ],
-    "properties": [
-      ["Сервер","Host"], ["Защищенное","IsSecure"], ["Пароль","Password"], ["Порт","Port"],
-      ["Прокси","Proxy"], ["ЗащищенноеСоединение","SecureConnection"], ["Таймаут","Timeout"], ["ИспользоватьАутентификациюОС","UseOSAuthentication"],
-      ["Пользователь","User"]
-    ]
+    "sha256": "a5fe813d960dd97a7cf5c5f7f5bfb1ada695ac1818942deda58352f28b1787b8"
   },
   "Range": {
-    "methods": [],
-    "properties": [
-      ["Начало","Begin"], ["Конец","End"]
-    ]
+    "sha256": "98c2cd3a0f85d54aad12ac992ebce6e3e31b0c3608d5c2f83414895793e75a7e"
   },
   "DataSourceDescription": {
-    "methods": [],
-    "properties": [
-      ["Колонки","Columns"], ["ИсточникДанных","DataSource"]
-    ]
+    "sha256": "59917ffa5f908275d3c9311a043ba44c8b96e9b00b30f64a6fcacc4262fb0163"
   },
   "TableBox": {
-    "methods": [
-      ["СоздатьКолонки","CreateColumns"], ["СкопироватьСтроку","CopyRow"], ["Свернуть","Collapse"], ["Развернуть","Expand"],
-      ["Развернут","Expanded"], ["ОформлениеСтроки","RowAppearance"], ["ОбновитьСтроки","RefreshRows"], ["ЗакончитьРедактированиеСтроки","EndEditRow"],
-      ["ПроверитьСтроку","CheckRow"], ["ДобавитьСтроку","AddRow"], ["ДанныеСтроки","RowData"], ["ИзменитьСтроку","ChangeRow"]
-    ],
-    "properties": [
-      ["ЦветФонаЧередованияСтрок","AlternationRowBackColor"], ["АвтоВводНовойСтроки","AutoInsertNewRow"], ["Рамка","Border"], ["ЦветРамки","BorderColor"],
-      ["ИзменятьПозициюКолонок","ChangePositionOfColumns"], ["ИзменятьСоставСтрок","ChangeRowSet"], ["ИзменятьНастройкуКолонок","ChangeSettingOfColumns"], ["РежимВыбора","ChoiceMode"],
-      ["Колонки","Columns"], ["ТекущаяКолонка","CurrentColumn"], ["ТекущиеДанные","CurrentData"], ["ТекущийРодитель","CurrentParent"],
-      ["ТекущаяСтрока","CurrentRow"], ["РазрешитьПеретаскивание","EnableDrag"], ["РазрешитьНачалоПеретаскивания","EnableStartDrag"], ["Доступность","Enabled"],
-      ["ЦветФонаПоля","FieldBackColor"], ["ФиксацияСлева","FixedLeft"], ["ФиксацияСправа","FixedRight"], ["Шрифт","Font"],
-      ["Подвал","Footer"], ["ЦветФонаПодвала","FooterBackColor"], ["ШрифтПодвала","FooterFont"], ["ВысотаПодвала","FooterHeight"],
-      ["ЦветТекстаПодвала","FooterTextColor"], ["Шапка","Header"], ["ЦветФонаШапки","HeaderBackColor"], ["ШрифтШапки","HeaderFont"],
-      ["ВысотаШапки","HeaderHeight"], ["ЦветТекстаШапки","HeaderTextColor"], ["ГоризонтальныеЛинии","HorizontalLines"], ["ГоризонтальнаяПолосаПрокрутки","HorizontalScrollBar"],
-      ["НачальноеОтображениеСписка","InitialListView"], ["НачальноеОтображениеДерева","InitialTreeView"], ["Вывод","Output"], ["ТолькоПросмотр","ReadOnly"],
-      ["РежимВводаСтрок","RowInputMode"], ["РежимВыделенияСтроки","RowSelectionMode"], ["ВыделенныеСтроки","SelectedRows"], ["ЦветФонаВыделения","SelectionBackColor"],
-      ["РежимВыделения","SelectionMode"], ["ЦветТекстаВыделения","SelectionTextColor"], ["Подсказка","ToolTip"], ["ЧередованиеЦветовСтрок","UseAlternationRowColor"],
-      ["ВертикальныеЛинии","VerticalLines"], ["ВертикальнаяПолосаПрокрутки","VerticalScrollBar"]
-    ]
+    "sha256": "e9674db428a043251f8f489fe2900f0175443b08f8bf4c48e71e72a413c6648b"
   },
   "TransferableFileDescription": {
-    "methods": [],
-    "properties": [
-      ["Хранение","Location"], ["Имя","Name"]
-    ]
+    "sha256": "ed4acdefd5aa2343621317337d1207f3518333cba837126305ab5ba8f0dfb178"
   },
   "TextWriter": {
-    "methods": [
-      ["ЗаписатьСтроку","WriteLine"], ["Записать","Write"], ["Закрыть","Close"], ["Открыть","Open"]
-    ],
-    "properties": []
+    "sha256": "68c8823d8803825789d7700eee4f93d1d40b876965ee82d03fb7ec6f9e297b2f"
   },
   "TextReader": {
-    "methods": [
-      ["Открыть","Open"], ["Прочитать","Read"], ["Закрыть","Close"], ["ПрочитатьСтроку","ReadLine"]
-    ],
-    "properties": []
+    "sha256": "87ce88ceb1c46e3ecaf64191be565dbf5dbbb8511310ecc1db6fb0385ad89e56"
   },
   "HTTPRequest": {
-    "methods": [
-      ["УстановитьТелоИзСтроки","SetBodyFromString"], ["УстановитьТелоИзДвоичныхДанных","SetBodyFromBinaryData"], ["УстановитьИмяФайлаТела","SetBodyFileName"], ["ПолучитьТелоКакСтроку","GetBodyAsString"],
-      ["ПолучитьТелоКакДвоичныеДанные","GetBodyAsBinaryData"], ["ПолучитьИмяФайлаТела","GetBodyFileName"], ["ДобавитьТокенДоступа","AddAccessToken"], ["ПолучитьТелоКакПоток","GetBodyAsStream"]
-    ],
-    "properties": [
-      ["Заголовки","Headers"], ["АдресРесурса","ResourceAddress"]
-    ]
+    "sha256": "e1aec53bbb258a381fd164558c35f11e1e9cb02b6224f8b7ea0a6a09b044e922"
   },
   "HTTPServiceResponse": {
-    "methods": [
-      ["УстановитьТелоИзСтроки","SetBodyFromString"], ["УстановитьТелоИзДвоичныхДанных","SetBodyFromBinaryData"], ["УстановитьИмяФайлаТела","SetBodyFileName"], ["ПолучитьТелоКакСтроку","GetBodyAsString"],
-      ["ПолучитьТелоКакДвоичныеДанные","GetBodyAsBinaryData"], ["ПолучитьТелоКакПоток","GetBodyAsStream"], ["ПолучитьИмяФайлаТела","GetBodyFileName"]
-    ],
-    "properties": [
-      ["Заголовки","Headers"], ["Причина","Reason"], ["КодСостояния","StatusCode"]
-    ]
+    "sha256": "728628f11b99d03493fc6cd247fe816becd8b3d527a38a8088a731641ab6e43e"
   },
   "OpenSSLSecureConnection": {
-    "methods": [],
-    "properties": [
-      ["СертификатыУдостоверяющихЦентров","CertificationAuthorityCertificates"], ["СертификатКлиента","ClientCertificate"], ["РежимПроверкиОтзываTLSСертификатаСервера","ServerTLSCertificateRevocationCheckMode"]
-    ]
+    "sha256": "d0fd577257a78c0f9e04796eff2de23c36a03dc1b93bef92d4935eec2ae9cd58"
   },
   "ReportBuilder": {
-    "methods": [
-      ["ПолучитьЗапрос","GetQuery"], ["НастроитьРасшифровку","InitDetails"], ["ПолучитьНастройки","GetSettings"], ["ОформитьМакет","ApplyAppearanceTemplate"],
-      ["ЗаполнитьНастройки","FillSettings"], ["УстановитьНастройки","SetSettings"], ["Выполнить","Execute"], ["Вывести","Put"]
-    ],
-    "properties": [
-      ["МакетОформления","AppearanceTemplate"], ["АвтоДетальныеЗаписи","AutoDetailRecords"], ["ДоступныеПоля","AvailableFields"], ["ИзмеренияКолонки","ColumnDimensions"],
-      ["УсловноеОформление","ConditionalAppearance"], ["ИсточникДанных","DataSource"], ["ЗаполнениеРасшифровки","DetailFillType"], ["МакетДетальныхЗаписей","DetailRecordsTemplate"],
-      ["РазмещениеРеквизитовИзмеренийВКолонках","DimensionAttributePlacementInColumns"], ["РазмещениеРеквизитовИзмеренийВСтроках","DimensionAttributePlacementInRows"], ["РазмещениеИзмеренийВКолонках","DimensionsPlacementOnColumns"], ["РазмещениеИзмеренийВСтроках","DimensionsPlacementOnRows"],
-      ["Отбор","Filter"], ["ТекстЗаголовка","HeaderText"], ["Порядок","Order"], ["МакетОбщихИтогов","OverallsTemplate"],
-      ["Параметры","Parameters"], ["ДобавлениеПредставлений","PresentationAdding"], ["ОбрабатыватьПрерываниеПользователя","ProcessUserInterruption"], ["ВыводитьДетальныеЗаписи","PutDetailRecords"],
-      ["ВыводитьОбщиеИтоги","PutOveralls"], ["ВыводитьПодвалОтчета","PutReportFooter"], ["ВыводитьЗаголовокОтчета","PutReportHeader"], ["ВыводитьПодвалТаблицы","PutTableFooter"],
-      ["ВыводитьШапкуТаблицы","PutTableHeader"], ["МакетПодвалаОтчета","ReportFooterTemplate"], ["МакетЗаголовкаОтчета","ReportHeaderTemplate"], ["Результат","Result"],
-      ["ИзмеренияСтроки","RowDimensions"], ["ВыбранныеПоля","SelectedFields"], ["ОтображатьСостояние","ShowStatus"], ["МакетПодвалаТаблицы","TableFooterTemplate"],
-      ["МакетШапкиТаблицы","TableHeaderTemplate"], ["Макет","Template"], ["Текст","Text"], ["РазмещениеИтоговВКолонках","TotalsPlacementOnColumns"],
-      ["РазмещениеИтоговВСтроках","TotalsPlacementOnRows"]
-    ]
+    "sha256": "9324a9dca512b5272b52c41fbc1a837d34d0095d18c9d484816421daf062c881"
   },
   "BinaryDataBuffer": {
-    "methods": [
-      ["Установить","Set"], ["Соединить","Concat"], ["Разделить","Split"], ["ПрочитатьЦелое64","ReadInt64"],
-      ["ПрочитатьЦелое16","ReadInt16"], ["Прочитать","Read"], ["Получить","Get"], ["Перевернуть","Reverse"],
-      ["ПрочитатьЦелое32","ReadInt32"], ["Инвертировать","Invert"], ["ЗаписатьЦелое64","WriteInt64"], ["ЗаписатьЦелое32","WriteInt32"],
-      ["ЗаписатьЦелое16","WriteInt16"], ["ЗаписатьПобитовоеИсключительноеИли","WriteBitwiseXor"], ["ПолучитьСрез","GetSlice"], ["УстановитьТолькоЧтение","SetReadOnly"],
-      ["ЗаписатьПобитовоеИНе","WriteBitwiseAndNot"], ["ЗаписатьПобитовоеИли","WriteBitwiseOr"], ["ЗаписатьПобитовоеИ","WriteBitwiseAnd"], ["Скопировать","Copy"],
-      ["Записать","Write"]
-    ],
-    "properties": [
-      ["ПорядокБайтов","ByteOrder"], ["ТолькоЧтение","ReadOnly"], ["Размер","Size"]
-    ]
+    "sha256": "7aef990124ecc9ec2a24478bd301dffcbc867823893cb0cfe58640e27dc88559"
   },
   "ExternalDataProcessor": {
-    "methods": [
-      ["ПроверитьЗаполнение","CheckFilling"], ["ПолучитьФорму","GetForm"], ["ПолучитьМакет","GetTemplate"], ["Метаданные","Metadata"]
-    ],
+    "sha256": "76924734fd10fd04e8525b29d991c90a8dd1da1334f964eecd1f81221d319dbd",
     "properties": [
-      ["ИмяРеквизита","AttributeName"], ["ИмяТабличнойЧасти","TabularSectionName"], ["ЭтотОбъект","ThisObject"], ["ИспользуемоеИмяФайла","UsedFileName"]
+      {
+        "name": "ИмяРеквизита",
+        "english_name": "AttributeName"
+      },
+      {
+        "name": "ИмяТабличнойЧасти",
+        "english_name": "TabularSectionName"
+      }
     ]
   },
   "ExternalReport": {
-    "methods": [
-      ["ПроверитьЗаполнение","CheckFilling"], ["СкомпоноватьРезультат","ComposeResult"], ["ПолучитьФорму","GetForm"], ["ПолучитьФормуНастроек","GetSettingsForm"],
-      ["ПолучитьМакет","GetTemplate"], ["Метаданные","Metadata"]
-    ],
+    "sha256": "352c44b59048bc08221ba8e88f8e7bfe56adfe68b2a0a0634c3f2d8cb3b04b09",
     "properties": [
-      ["ИмяРеквизита","AttributeName"], ["СхемаКомпоновкиДанных","DataCompositionSchema"], ["КомпоновщикНастроек","SettingsComposer"], ["ИмяТабличнойЧасти","TabularSectionName"],
-      ["ЭтотОбъект","ThisObject"], ["ИспользуемоеИмяФайла","UsedFileName"]
+      {
+        "name": "ИмяРеквизита",
+        "english_name": "AttributeName"
+      },
+      {
+        "name": "ИмяТабличнойЧасти",
+        "english_name": "TabularSectionName"
+      }
     ]
   },
   "ДокументМенеджер": {
-    "methods": [
-      ["СоздатьДокумент","CreateDocument"], ["ПустаяСсылка","EmptyRef"], ["НайтиПоРеквизиту","FindByAttribute"], ["НайтиПоНомеру","FindByNumber"],
-      ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"], ["ПолучитьФорму","GetForm"], ["ПолучитьФормуСписка","GetListForm"],
-      ["ПолучитьФормуНовогоДокумента","GetNewDocumentForm"], ["ПолучитьСсылку","GetRef"], ["ПолучитьМакет","GetTemplate"], ["Выбрать","Select"],
-      ["ВыбратьПоСсылкам","SelectByRefs"]
-    ],
-    "properties": []
+    "sha256": "9e0d56b50a9272e56bebe1c9f88d157c9b36b259f7c458f8cd085f9e4e83ff74"
   },
   "СправочникМенеджер": {
+    "sha256": "fea6f6a04103f25d9b6b6764bcfc88674a9498a0802d1846f9c95c2db140fca0",
     "methods": [
-      ["СоздатьГруппу","CreateFolder"], ["СоздатьЭлемент","CreateItem"], ["ПустаяСсылка","EmptyRef"], ["НайтиПоРеквизиту","FindByAttribute"],
-      ["НайтиПоКоду","FindByCode"], ["НайтиПоНаименованию","FindByDescription"], ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"],
-      ["ПолучитьФормуВыбораГруппы","GetFolderChoiceForm"], ["ПолучитьФорму","GetForm"], ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуНовойГруппы","GetNewFolderForm"],
-      ["ПолучитьФормуНовогоЭлемента","GetNewItemForm"], ["ПолучитьИнициализациюПредопределенныхДанных","GetPredefinedDataInitialization"], ["ПолучитьОбновлениеПредопределенныхДанных","GetPredefinedDataUpdate"], ["ПолучитьИмяПредопределенного","GetPredefinedItemName"],
-      ["ПолучитьСсылку","GetRef"], ["ПолучитьМакет","GetTemplate"], ["Выбрать","Select"], ["ВыбратьПоСсылкам","SelectByRefs"],
-      ["ВыбратьИерархически","SelectHierarchically"], ["УстановитьИнициализациюПредопределенныхДанных","SetPredefinedDataInitialization"], ["УстановитьОбновлениеПредопределенныхДанных","SetPredefinedDataUpdate"]
+      {
+        "name": "ПолучитьИмяПредопределенного",
+        "english_name": "GetPredefinedItemName",
+        "parameters": [
+          {
+            "name": "Ссылка",
+            "is_optional": false
+          }
+        ]
+      }
     ],
     "properties": [
-      ["ИмяПредопределенногоЭлементаСправочника","NameOfAPredefinedCatalogItem"]
+      {
+        "name": "ИмяПредопределенногоЭлементаСправочника",
+        "english_name": "NameOfAPredefinedCatalogItem"
+      }
     ]
   },
   "ОбработкаМенеджер": {
-    "methods": [
-      ["Создать","Create"], ["ПолучитьФорму","GetForm"], ["ПолучитьМакет","GetTemplate"]
-    ],
-    "properties": []
+    "sha256": "95a24b6649a8db9794fe88ea2a44d4e474093baf998926566e84fd74fd40c398"
   },
   "ОтчетМенеджер": {
-    "methods": [
-      ["Создать","Create"], ["ПолучитьФорму","GetForm"], ["ПолучитьМакет","GetTemplate"]
-    ],
-    "properties": []
+    "sha256": "95a24b6649a8db9794fe88ea2a44d4e474093baf998926566e84fd74fd40c398"
   },
   "РегистрСведенийМенеджер": {
-    "methods": [
-      ["СоздатьКлючЗаписи","CreateRecordKey"], ["СоздатьМенеджерЗаписи","CreateRecordManager"], ["СоздатьНаборЗаписей","CreateRecordSet"], ["ПустойКлюч","EmptyKey"],
-      ["Получить","Get"], ["ПолучитьПервое","GetFirst"], ["ПолучитьФорму","GetForm"], ["ПолучитьПоследнее","GetLast"],
-      ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуРедактированияЗаписи","GetRecordEditingForm"], ["ПолучитьМакет","GetTemplate"], ["ПолучитьИспользованиеИтогов","GetTotalsUsing"],
-      ["ПересчитатьИтоги","RecalcTotals"], ["Выбрать","Select"], ["ВыбратьПоРегистратору","SelectByRecorder"], ["УстановитьИспользованиеИтогов","SetTotalsUsing"],
-      ["СрезПервых","SliceFirst"], ["СрезПоследних","SliceLast"]
-    ],
-    "properties": []
+    "sha256": "968fd085e4fdf646d2c4474685e4a1762b88f3c6e93002578babcec4be7602b7"
   },
   "РегистрНакопленияМенеджер": {
+    "sha256": "6c7a612c061547a4028975471b71f587e0e714a117514709c0088b87352b34ff",
     "methods": [
-      ["АгрегатыЗаполнены","AggregatesIsFilled"], ["Остатки","Balance"], ["ОчиститьАгрегаты","ClearAggregates"], ["СоздатьКлючЗаписи","CreateRecordKey"],
-      ["СоздатьНаборЗаписей","CreateRecordSet"], ["ОпределитьОптимальныеАгрегаты","DetermineOptimalAggregates"], ["ПолучитьАгрегаты","GetAggregates"], ["ПолучитьРежимАгрегатов","GetAggregatesMode"],
-      ["ПолучитьИспользованиеАгрегатов","GetAggregatesUsing"], ["ПолучитьФорму","GetForm"], ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьМаксимальныйПериодРассчитанныхИтогов","GetMaxTotalsPeriod"],
-      ["ПолучитьМинимальныйПериодРассчитанныхИтогов","GetMinTotalsPeriod"], ["ПолучитьИспользованиеТекущихИтогов","GetPresentTotalsUsing"], ["ПолучитьМакет","GetTemplate"], ["GetTotalsPeriod","GetTotalsPeriod"],
-      ["ПолучитьРежимРазделенияИтогов","GetTotalsSplittingMode"], ["ПолучитьИспользованиеИтогов","GetTotalsUsing"], ["ПерестроитьИспользованиеАгрегатов","RebuildAggregatesUsing"], ["ПересчитатьТекущиеИтоги","RecalcPresentTotals"],
-      ["ПересчитатьИтоги","RecalcTotals"], ["ПересчитатьИтогиЗаПериод","RecalcTotalsForPeriod"], ["Выбрать","Select"], ["ВыбратьПоРегистратору","SelectByRecorder"],
-      ["УстановитьРежимАгрегатов","SetAggregatesMode"], ["УстановитьИспользованиеАгрегатов","SetAggregatesUsing"], ["УстановитьМаксимальныйПериодРассчитанныхИтогов","SetMaxTotalsPeriod"], ["УстановитьМинимальныйИМаксимальныйПериодыРассчитанныхИтогов","SetMinAndMaxTotalsPeriods"],
-      ["УстановитьМинимальныйПериодРассчитанныхИтогов","SetMinTotalsPeriod"], ["УстановитьИспользованиеТекущихИтогов","SetPresentTotalsUsing"], ["УстановитьРежимРазделенияИтогов","SetTotalsSplittingMode"], ["УстановитьИспользованиеИтогов","SetTotalsUsing"],
-      ["Обороты","Turnovers"], ["ОбновитьАгрегаты","UpdateAggregates"]
-    ],
-    "properties": []
-  },
-  "РегистрБухгалтерииМенеджер": {
-    "methods": [
-      ["Остатки","Balance"], ["СоздатьКлючЗаписи","CreateRecordKey"], ["СоздатьНаборЗаписей","CreateRecordSet"], ["ОборотыДтКт","DrCrTurnovers"],
-      ["ПолучитьФорму","GetForm"], ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьМаксимальныйПериодРассчитанныхИтогов","GetMaxTotalsPeriod"], ["ПолучитьМинимальныйПериодРассчитанныхИтогов","GetMinTotalsPeriod"],
-      ["ПолучитьИспользованиеТекущихИтогов","GetPresentTotalsUsing"], ["ПолучитьМакет","GetTemplate"], ["GetTotalsPeriod","GetTotalsPeriod"], ["ПолучитьРежимРазделенияИтогов","GetTotalsSplittingMode"],
-      ["ПолучитьИспользованиеИтогов","GetTotalsUsing"], ["ПересчитатьТекущиеИтоги","RecalcPresentTotals"], ["ПересчитатьИтоги","RecalcTotals"], ["ПересчитатьИтогиЗаПериод","RecalcTotalsForPeriod"],
-      ["Выбрать","Select"], ["ВыбратьПоРегистратору","SelectByRecorder"], ["УстановитьМаксимальныйПериодРассчитанныхИтогов","SetMaxTotalsPeriod"], ["УстановитьМинимальныйИМаксимальныйПериодыРассчитанныхИтогов","SetMinAndMaxTotalsPeriods"],
-      ["УстановитьМинимальныйПериодРассчитанныхИтогов","SetMinTotalsPeriod"], ["УстановитьИспользованиеТекущихИтогов","SetPresentTotalsUsing"], ["УстановитьРежимРазделенияИтогов","SetTotalsSplittingMode"], ["УстановитьИспользованиеИтогов","SetTotalsUsing"],
-      ["Обороты","Turnovers"]
-    ],
-    "properties": []
-  },
-  "РегистрРасчетаМенеджер": {
-    "methods": [
-      ["СоздатьКлючЗаписи","CreateRecordKey"], ["СоздатьНаборЗаписей","CreateRecordSet"], ["ПолучитьБазу","GetBase"], ["ПолучитьФорму","GetForm"],
-      ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьДанныеГрафика","GetScheduleData"], ["ПолучитьМакет","GetTemplate"], ["Выбрать","Select"],
-      ["ВыбратьПоРегистратору","SelectByRecorder"]
-    ],
-    "properties": [
-      ["Перерасчеты","Recalculations"]
+      {
+        "name": "GetTotalsPeriod",
+        "english_name": "GetTotalsPeriod",
+        "parameters": []
+      }
     ]
   },
-  "ПланВидовХарактеристикМенеджер": {
+  "РегистрБухгалтерииМенеджер": {
+    "sha256": "4988eadc1c4171f9f6d4834c6a803d0de16f1257c43421ad9ade3efdfe82d96d",
     "methods": [
-      ["СоздатьГруппу","CreateFolder"], ["СоздатьЭлемент","CreateItem"], ["ПустаяСсылка","EmptyRef"], ["НайтиПоРеквизиту","FindByAttribute"],
-      ["НайтиПоКоду","FindByCode"], ["НайтиПоНаименованию","FindByDescription"], ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"],
-      ["ПолучитьФормуВыбораГруппы","GetFolderChoiceForm"], ["ПолучитьФорму","GetForm"], ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуНовойГруппы","GetNewFolderForm"],
-      ["ПолучитьФормуНовогоЭлемента","GetNewItemForm"], ["ПолучитьИнициализациюПредопределенныхДанных","GetPredefinedDataInitialization"], ["ПолучитьОбновлениеПредопределенныхДанных","GetPredefinedDataUpdate"], ["ПолучитьИмяПредопределенного","GetPredefinedItemName"],
-      ["ПолучитьСсылку","GetRef"], ["ПолучитьМакет","GetTemplate"], ["Выбрать","Select"], ["ВыбратьПоСсылкам","SelectByRefs"],
-      ["ВыбратьИерархически","SelectHierarchically"], ["УстановитьИнициализациюПредопределенныхДанных","SetPredefinedDataInitialization"], ["УстановитьОбновлениеПредопределенныхДанных","SetPredefinedDataUpdate"]
+      {
+        "name": "ПолучитьМаксимальныйПериодРассчитанныхИтогов",
+        "english_name": "GetMaxTotalsPeriod",
+        "parameters": []
+      }
+    ]
+  },
+  "РегистрРасчетаМенеджер": {
+    "sha256": "ef0067f05c8be2c4adfe08255cd73a1a192ecbbbe1c6149b589dff7066d899a6"
+  },
+  "ПланВидовХарактеристикМенеджер": {
+    "sha256": "4f2d245daaaab442c0aec91544b8541467ab68ed7a278ad2e2821e1f8f553006",
+    "methods": [
+      {
+        "name": "ПолучитьИмяПредопределенного",
+        "english_name": "GetPredefinedItemName",
+        "parameters": [
+          {
+            "name": "Ссылка",
+            "is_optional": false
+          }
+        ]
+      }
     ],
     "properties": [
-      ["ИмяПредопределенногоВидаХарактеристик","PredefinedCharacteristicTypeName"]
+      {
+        "name": "ИмяПредопределенногоВидаХарактеристик",
+        "english_name": "PredefinedCharacteristicTypeName"
+      }
     ]
   },
   "ПланСчетовМенеджер": {
+    "sha256": "014c0d7c6e8d7e98b0e940b05a876155d990b03ebe810ceac166cd5b1ff5db73",
     "methods": [
-      ["СоздатьСчет","CreateAccount"], ["ПустаяСсылка","EmptyRef"], ["НайтиПоРеквизиту","FindByAttribute"], ["НайтиПоКоду","FindByCode"],
-      ["НайтиПоНаименованию","FindByDescription"], ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"], ["ПолучитьФорму","GetForm"],
-      ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуНовогоСчета","GetNewAccountForm"], ["ПолучитьИнициализациюПредопределенныхДанных","GetPredefinedDataInitialization"], ["ПолучитьОбновлениеПредопределенныхДанных","GetPredefinedDataUpdate"],
-      ["ПолучитьИмяПредопределенного","GetPredefinedItemName"], ["ПолучитьСсылку","GetRef"], ["ПолучитьМакет","GetTemplate"], ["Выбрать","Select"],
-      ["ВыбратьПоСсылкам","SelectByRefs"], ["ВыбратьИерархически","SelectHierarchically"], ["УстановитьИнициализациюПредопределенныхДанных","SetPredefinedDataInitialization"], ["УстановитьОбновлениеПредопределенныхДанных","SetPredefinedDataUpdate"]
+      {
+        "name": "ПолучитьИмяПредопределенного",
+        "english_name": "GetPredefinedItemName",
+        "parameters": [
+          {
+            "name": "Ссылка",
+            "is_optional": false
+          }
+        ]
+      }
     ],
     "properties": [
-      ["ИмяПредопределенногоСчета","PredefinedAccountName"]
+      {
+        "name": "ИмяПредопределенногоСчета",
+        "english_name": "PredefinedAccountName"
+      }
     ]
   },
   "ПланВидовРасчетаМенеджер": {
+    "sha256": "99022767793e361c7b9787fe21a796ad82345f7c41cee6144afea5cc691ec7c1",
     "methods": [
-      ["СоздатьВидРасчета","CreateCalculationType"], ["ПустаяСсылка","EmptyRef"], ["НайтиПоРеквизиту","FindByAttribute"], ["НайтиПоКоду","FindByCode"],
-      ["НайтиПоНаименованию","FindByDescription"], ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"], ["ПолучитьФорму","GetForm"],
-      ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуНовогоВидаРасчета","GetNewCalculationTypeForm"], ["ПолучитьИнициализациюПредопределенныхДанных","GetPredefinedDataInitialization"], ["ПолучитьОбновлениеПредопределенныхДанных","GetPredefinedDataUpdate"],
-      ["ПолучитьИмяПредопределенного","GetPredefinedItemName"], ["ПолучитьСсылку","GetRef"], ["Выбрать","Select"], ["ВыбратьПоСсылкам","SelectByRefs"],
-      ["УстановитьИнициализациюПредопределенныхДанных","SetPredefinedDataInitialization"], ["УстановитьОбновлениеПредопределенныхДанных","SetPredefinedDataUpdate"]
+      {
+        "name": "ПолучитьИмяПредопределенного",
+        "english_name": "GetPredefinedItemName",
+        "parameters": [
+          {
+            "name": "Ссылка",
+            "is_optional": false
+          }
+        ]
+      }
     ],
     "properties": [
-      ["ИмяПредопределенногоОбъекта","TheNameOfAPredefinedObject"]
+      {
+        "name": "ИмяПредопределенногоОбъекта",
+        "english_name": "TheNameOfAPredefinedObject"
+      }
     ]
   },
   "ПланОбменаМенеджер": {
-    "methods": [
-      ["СоздатьУзел","CreateNode"], ["ПустаяСсылка","EmptyRef"], ["НайтиПоРеквизиту","FindByAttribute"], ["НайтиПоКоду","FindByCode"],
-      ["НайтиПоНаименованию","FindByDescription"], ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"], ["ПолучитьФорму","GetForm"],
-      ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуНовогоУзла","GetNewNodeForm"], ["ПолучитьСсылку","GetRef"], ["ПолучитьМакет","GetTemplate"],
-      ["Выбрать","Select"], ["ВыбратьПоСсылкам","SelectByRefs"], ["ЭтотУзел","ThisNode"]
-    ],
-    "properties": []
+    "sha256": "546736ff84b6ec348ed960776ae86f0986ac5d1bf3f85e7add90fb21e042f51c"
   },
   "БизнесПроцессМенеджер": {
-    "methods": [
-      ["СоздатьБизнесПроцесс","CreateBusinessProcess"], ["ПустаяСсылка","EmptyRef"], ["ПустаяСсылкаНаТочкуМаршрута","EmptyRoutePointRef"], ["НайтиПоРеквизиту","FindByAttribute"],
-      ["НайтиПоНомеру","FindByNumber"], ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"], ["ПолучитьКартуМаршрута","GetFlowchart"],
-      ["ПолучитьФорму","GetForm"], ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуНовогоБизнесПроцесса","GetNewBusinessProcessForm"], ["ПолучитьСсылку","GetRef"],
-      ["ПолучитьМакет","GetTemplate"], ["Выбрать","Select"], ["ВыбратьПоСсылкам","SelectByRefs"]
-    ],
-    "properties": [
-      ["ТочкиМаршрута","RoutePoints"]
-    ]
+    "sha256": "f1ad195e53e3ecaf68495ca24e24e8d7f32f7329179699a50b684345c5c5b0a8"
   },
   "ЗадачаМенеджер": {
-    "methods": [
-      ["СоздатьЗадачу","CreateTask"], ["ПустаяСсылка","EmptyRef"], ["НайтиПоРеквизиту","FindByAttribute"], ["НайтиПоНаименованию","FindByDescription"],
-      ["НайтиПоНомеру","FindByNumber"], ["ПолучитьДанныеВыбора","GetChoiceData"], ["ПолучитьФормуВыбора","GetChoiceForm"], ["ПолучитьФорму","GetForm"],
-      ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьФормуНовойЗадачи","GetNewTaskForm"], ["ПолучитьСсылку","GetRef"], ["ПолучитьМакет","GetTemplate"],
-      ["Выбрать","Select"], ["ВыбратьПоСсылкам","SelectByRefs"]
-    ],
-    "properties": []
+    "sha256": "9f0bd51354aae990812cdce7695a70f4d4df60cb894c9d6511babf94a2703519"
   },
   "ПеречислениеМенеджер": {
-    "methods": [
-      ["Количество","Count"], ["ПустаяСсылка","EmptyRef"], ["Получить","Get"], ["ПолучитьДанныеВыбора","GetChoiceData"],
-      ["ПолучитьФормуВыбора","GetChoiceForm"], ["ПолучитьФорму","GetForm"], ["ПолучитьФормуСписка","GetListForm"], ["ПолучитьМакет","GetTemplate"],
-      ["Индекс","IndexOf"]
-    ],
+    "sha256": "b95c4c27b231fb8cde3c7c9f207a30a9b82495ecf6e0aa3f6bd0ac40b34ec8b4",
     "properties": [
-      ["ИмяЗначения","EnumValueName"]
+      {
+        "name": "ИмяЗначения",
+        "english_name": "EnumValueName"
+      }
     ]
   },
   "КонстантаМенеджер": {
-    "methods": [
-      ["СоздатьКлючЗначения","CreateValueKey"], ["СоздатьМенеджерЗначения","CreateValueManager"], ["Получить","Get"], ["Установить","Set"]
-    ],
-    "properties": []
+    "sha256": "9f4b304c176805db2ed5cc85b27ac45617ab8f0f5615079e30ebc7dc484eacb5"
   },
   "РегистрСведенийНаборЗаписей": {
-    "methods": [
-      ["Добавить","Add"], ["ПроверитьЗаполнение","CheckFilling"], ["Очистить","Clear"], ["Количество","Count"],
-      ["Удалить","Delete"], ["Заполнить","Fill"], ["Получить","Get"], ["ПолучитьФорму","GetForm"],
-      ["Индекс","IndexOf"], ["Вставить","Insert"], ["Загрузить","Load"], ["ЗагрузитьКолонку","LoadColumn"],
-      ["Метаданные","Metadata"], ["Модифицированность","Modified"], ["Сдвинуть","Move"], ["Прочитать","Read"],
-      ["Выбран","Selected"], ["УстановитьАктивность","SetActive"], ["УстановитьКомментарийВерсииИсторииДанных","SetDataHistoryVersionComment"], ["Итог","Total"],
-      ["Выгрузить","Unload"], ["ВыгрузитьКолонку","UnloadColumn"], ["ВыгрузитьКолонки","UnloadColumns"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ДополнительныеСвойства","AdditionalProperties"], ["ОбменДанными","DataExchange"], ["РасширенныеРежимыЗамещения","ExtendedReplaceMode"], ["Отбор","Filter"],
-      ["ЭтотОбъект","ThisObject"], ["Записывать","Write"], ["ЗаписьИсторииДанных","WriteDataHistory"]
-    ]
+    "sha256": "08d37821efa041b29b692eecf07125f22d2d0668cebf61e139173db724b4d205"
   },
   "РегистрНакопленияНаборЗаписей": {
-    "methods": [
-      ["Добавить","Add"], ["ДобавитьРасход","AddExpense"], ["ДобавитьПриход","AddReceipt"], ["ПроверитьЗаполнение","CheckFilling"],
-      ["Очистить","Clear"], ["Количество","Count"], ["Удалить","Delete"], ["Получить","Get"],
-      ["ПолучитьФорму","GetForm"], ["Индекс","IndexOf"], ["Вставить","Insert"], ["Загрузить","Load"],
-      ["ЗагрузитьКолонку","LoadColumn"], ["Метаданные","Metadata"], ["Модифицированность","Modified"], ["Сдвинуть","Move"],
-      ["Прочитать","Read"], ["Выбран","Selected"], ["УстановитьАктивность","SetActive"], ["Итог","Total"],
-      ["Выгрузить","Unload"], ["ВыгрузитьКолонку","UnloadColumn"], ["ВыгрузитьКолонки","UnloadColumns"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ДополнительныеСвойства","AdditionalProperties"], ["ОбменДанными","DataExchange"], ["РасширенныеРежимыЗамещения","ExtendedReplaceMode"], ["Отбор","Filter"],
-      ["БлокироватьДляИзменения","LockForUpdate"], ["ЭтотОбъект","ThisObject"], ["Записывать","Write"]
-    ]
+    "sha256": "c14bb00d5f7f2ae910d939d355bed3ac56084bde39e9c727330aef156eec1278"
   },
   "РегистрБухгалтерииНаборЗаписей": {
-    "methods": [
-      ["Добавить","Add"], ["ДобавитьКредит","AddCredit"], ["ДобавитьДебет","AddDebit"], ["ПроверитьЗаполнение","CheckFilling"],
-      ["Очистить","Clear"], ["Количество","Count"], ["Удалить","Delete"], ["Получить","Get"],
-      ["ПолучитьФорму","GetForm"], ["Индекс","IndexOf"], ["Вставить","Insert"], ["Загрузить","Load"],
-      ["ЗагрузитьКолонку","LoadColumn"], ["Метаданные","Metadata"], ["Модифицированность","Modified"], ["Сдвинуть","Move"],
-      ["Прочитать","Read"], ["Выбран","Selected"], ["УстановитьАктивность","SetActive"], ["Итог","Total"],
-      ["Выгрузить","Unload"], ["ВыгрузитьКолонку","UnloadColumn"], ["ВыгрузитьКолонки","UnloadColumns"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ДополнительныеСвойства","AdditionalProperties"], ["ОбменДанными","DataExchange"], ["Отбор","Filter"], ["БлокироватьДляИзменения","LockForUpdate"],
-      ["ЭтотОбъект","ThisObject"], ["Записывать","Write"]
-    ]
+    "sha256": "c0cdbe1dbc2864454be5148904663b255c4859b56e4afe61b4bb57d54c6b53f4"
   },
   "РегистрРасчетаНаборЗаписей": {
-    "methods": [
-      ["Добавить","Add"], ["ПроверитьЗаполнение","CheckFilling"], ["Очистить","Clear"], ["Количество","Count"],
-      ["Удалить","Delete"], ["Получить","Get"], ["ПолучитьДополнение","GetAddition"], ["ПолучитьФактическийПериодДействия","GetAdjustedEffectivePeriod"],
-      ["ПолучитьФорму","GetForm"], ["Индекс","IndexOf"], ["Вставить","Insert"], ["Загрузить","Load"],
-      ["ЗагрузитьКолонку","LoadColumn"], ["Метаданные","Metadata"], ["Модифицированность","Modified"], ["Сдвинуть","Move"],
-      ["Прочитать","Read"], ["Выбран","Selected"], ["УстановитьАктивность","SetActive"], ["Итог","Total"],
-      ["Выгрузить","Unload"], ["ВыгрузитьКолонку","UnloadColumn"], ["ВыгрузитьКолонки","UnloadColumns"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ДополнительныеСвойства","AdditionalProperties"], ["ОбменДанными","DataExchange"], ["Отбор","Filter"], ["ЭтотОбъект","ThisObject"],
-      ["Записывать","Write"]
-    ]
+    "sha256": "6f2191bf9b5258d8bc079d520c95c5a57779d816f41621b5bd515aa00a03911b"
   },
   "КонстантаМенеджерЗначения": {
-    "methods": [
-      ["ПроверитьЗаполнение","CheckFilling"], ["Метаданные","Metadata"], ["Прочитать","Read"], ["УстановитьКомментарийВерсииИсторииДанных","SetDataHistoryVersionComment"],
-      ["Записать","Write"]
-    ],
+    "sha256": "6a0452c60cad73f870eac7075e001c379bc07bb5836705299569c8db43158339",
     "properties": [
-      ["ДополнительныеСвойства","AdditionalProperties"], ["ИмяОбщегоРеквизита","CommonAttributeName"], ["ОбменДанными","DataExchange"], ["ЭтотОбъект","ThisObject"],
-      ["Значение","Value"], ["ЗаписьИсторииДанных","WriteDataHistory"]
+      {
+        "name": "ИмяОбщегоРеквизита",
+        "english_name": "CommonAttributeName"
+      }
     ]
   },
   "ClientApplicationForm": {
-    "methods": [
-      ["Активизировать","Activate"], ["ПодключитьОбработчикОжидания","AttachIdleHandler"], ["НачатьРедактированиеЭлемента","BeginEditingItem"], ["НачатьПолучениеОбсуждения","BeginGetConversation"],
-      ["ИзменитьРеквизиты","ChangeAttributes"], ["ПроверитьЗаполнение","CheckFilling"], ["ВыбратьИзСписка","ChooseFromList"], ["ВыбратьИзСпискаАсинх","ChooseFromListAsync"],
-      ["ВыбратьИзМеню","ChooseFromMenu"], ["ВыбратьИзМенюАсинх","ChooseFromMenuAsync"], ["ОтключитьОтметкуНезаполненного","ClearMarkIncomplete"], ["Закрыть","Close"],
-      ["ОтключитьОбработчикОжидания","DetachIdleHandler"], ["ОткрытьМодально","DoModal"], ["ВыполнитьПереход","ExecuteNavigation"], ["ЗаполнитьПриПереоткрытииСДругогоСервера","FillOnReopenFromOtherServer"],
-      ["РеквизитФормыВЗначение","FormAttributeToValue"], ["ПолучитьДействие","GetAction"], ["ПолучитьРеквизиты","GetAttributes"], ["ПолучитьФункциональнуюОпциюФормы","GetFormFunctionalOption"],
-      ["ПолучитьПараметрыФункциональныхОпцийФормы","GetFormFunctionalOptionParameters"], ["ВводДоступен","IsInputAvailable"], ["Открыта","IsOpen"], ["ЗаблокироватьДанныеФормыДляРедактирования","LockFormDataForEdit"],
-      ["ОповеститьОбАктивизации","NotifyActivate"], ["ОповеститьОВыборе","NotifyChoice"], ["ОповеститьОЗаписиНового","NotifyWritingNew"], ["Открыть","Open"],
-      ["ОткрытьСправкуФормы","OpenFormHelp"], ["ОбновитьОтображениеДанных","RefreshDataRepresentation"], ["ПереоткрытьСДругогоСервера","ReopenFromOtherServer"], ["ОтобразитьИзменениеДанных","RepresentDataChange"],
-      ["УстановитьДействие","SetAction"], ["УстановитьВыполнениеОбработчиковСобытия","SetEventHandlersExecution"], ["УстановитьВыполнениеПослеОбработчиковСобытия","SetExecutionAfterEventHandlers"], ["УстановитьПараметрыФункциональныхОпцийФормы","SetFormFunctionalOptionParameters"],
-      ["ПоказатьВыборИзСписка","ShowChooseFromList"], ["ПоказатьВыборИзМеню","ShowChooseFromMenu"], ["РазблокироватьДанныеФормыДляРедактирования","UnlockFormDataForEdit"], ["ЗначениеВРеквизитФормы","ValueToFormAttribute"]
-    ],
+    "sha256": "967430f15ba1f12084d95a119ec28aa90a48bef6e800ca99e4e1f3139833d206",
     "properties": [
-      ["ИмяРеквизита","AttributeName"], ["ПроверятьЗаполнениеАвтоматически","AutoFillCheck"], ["АвтоматическоеСохранениеДанныхВНастройках","AutoSaveDataInSettings"], ["АвтоЗаголовок","AutoTitle"],
-      ["АвтоНавигационнаяСсылка","AutoURL"], ["ОписаниеОповещенияОЗакрытии","CallbackDescriptionOnClose"], ["ПодчиненныеЭлементы","ChildItems"], ["ГоризонтальноеПоложениеПодчиненных","ChildItemsHorizontalAlign"],
-      ["ПоложениеЗаголовковПодчиненных","ChildItemsTitleLocation"], ["ВертикальноеПоложениеПодчиненных","ChildItemsVerticalAlign"], ["ЗакрыватьПриВыборе","CloseOnChoice"], ["ЗакрыватьПриЗакрытииВладельца","CloseOnOwnerClose"],
-      ["СворачиваниеЭлементовПоВажности","CollapseItemsByImportance"], ["КоманднаяПанель","CommandBar"], ["ПоложениеКоманднойПанели","CommandBarLocation"], ["Команды","Commands"],
-      ["УсловноеОформление","ConditionalAppearance"], ["ОтображениеОбсуждений","ConversationsRepresentation"], ["КартинкаГруппыКнопокСоздания","CreateButtonsGroupPicture"], ["ЗаголовокГруппыКнопокСоздания","CreateButtonsGroupTitle"],
-      ["ТекущийЭлемент","CurrentItem"], ["Доступность","Enabled"], ["ПоведениеКлавишиEnter","EnterKeyBehavior"], ["ИмяФормы","FormName"],
-      ["ВладелецФормы","FormOwner"], ["Группировка","Group"], ["Высота","Height"], ["ГоризонтальныйИнтервал","HorizontalSpacing"],
-      ["Элементы","Items"], ["ВыравниваниеЭлементовИЗаголовков","ItemsAndTitlesAlign"], ["СоставКоманднойПанелиНаМобильномУстройстве","MobileDeviceCommandBarContent"], ["МодальныйРежим","ModalMode"],
-      ["Модифицированность","Modified"], ["ОписаниеОповещенияОЗакрытии","OnCloseNotifyDescription"], ["РежимБлокировкиПриОткрытииОкна","OnWindowOpenLockMode"], ["Параметры","Parameters"],
-      ["КлючНазначенияИспользования","PurposeUseKey"], ["ТолькоПросмотр","ReadOnly"], ["СохранениеДанныхВНастройках","SaveDataInSettings"], ["СохраняемыеВНастройкахДанныеМодифицированы","SavedInSettingsDataModified"],
-      ["Масштаб","Scale"], ["ВариантМасштаба","ScaleVariant"], ["ОтображатьКнопкуЗакрытия","ShowCloseButton"], ["ОтображатьКоманднуюПанель","ShowCommandBar"],
-      ["ОтображатьЗаголовок","ShowTitle"], ["ШиринаПодчиненныхЭлементов","SlaveItemsWidth"], ["ЭтотОбъект","ThisObject"], ["Заголовок","Title"],
-      ["КлючУникальности","UniqueKey"], ["НавигационнаяСсылка","URL"], ["ИспользуемыйСерверФормы","UsedFormServer"], ["УникальныйИдентификатор","UUID"],
-      ["ВертикальнаяПрокрутка","VerticalScroll"], ["ВертикальныйИнтервал","VerticalSpacing"], ["Ширина","Width"], ["Окно","Window"],
-      ["КлючСохраненияПоложенияОкна","WindowOptionsKey"], ["РежимОтображенияОкна","WindowViewMode"]
+      {
+        "name": "ИмяРеквизита",
+        "english_name": "AttributeName"
+      },
+      {
+        "name": "ПоложениеЗаголовковПодчиненных",
+        "english_name": "ChildItemsTitleLocation"
+      },
+      {
+        "name": "КартинкаГруппыКнопокСоздания",
+        "english_name": "CreateButtonsGroupPicture"
+      },
+      {
+        "name": "ЗаголовокГруппыКнопокСоздания",
+        "english_name": "CreateButtonsGroupTitle"
+      },
+      {
+        "name": "ОписаниеОповещенияОЗакрытии",
+        "english_name": "OnCloseNotifyDescription"
+      },
+      {
+        "name": "РежимБлокировкиПриОткрытииОкна",
+        "english_name": "OnWindowOpenLockMode"
+      },
+      {
+        "name": "ВариантМасштаба",
+        "english_name": "ScaleVariant"
+      },
+      {
+        "name": "ОтображатьКоманднуюПанель",
+        "english_name": "ShowCommandBar"
+      },
+      {
+        "name": "РежимОтображенияОкна",
+        "english_name": "WindowViewMode"
+      }
     ]
   },
   "Client application form extension for catalogs": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуОбъекта","GetObjectURL"], ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ВыборДоступен","ChoiceAvailable"], ["РежимВыбора","ChoiceMode"], ["ПараметрыВыбора","ChoiceParameters"], ["ИспользованиеДляГруппИЭлементов","UseForFoldersAndItems"]
-    ]
+    "sha256": "94dcc2addde060d2704d56797002e7e929475d8c52b6efab7b8bff6ab288fd6b"
   },
   "Client application form extension for documents": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуОбъекта","GetObjectURL"], ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["АвтоВремя","AutoTime"], ["ВыборДоступен","ChoiceAvailable"], ["РежимВыбора","ChoiceMode"], ["ПараметрыВыбора","ChoiceParameters"],
-      ["ПриЗаписиПерепроводить","RepostOnWrite"], ["ИспользоватьРежимПроведения","UsePostingMode"]
-    ]
+    "sha256": "2d5cf5116e0300e1822be692c74f06246793ac8b92e2f0f7de53b83b5d8bd7e1"
   },
   "Client application form extension for chart of characteristics types": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуОбъекта","GetObjectURL"], ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ВыборДоступен","ChoiceAvailable"], ["РежимВыбора","ChoiceMode"], ["ПараметрыВыбора","ChoiceParameters"], ["ИспользованиеДляГруппИЭлементов","UseForFoldersAndItems"]
-    ]
+    "sha256": "94dcc2addde060d2704d56797002e7e929475d8c52b6efab7b8bff6ab288fd6b"
   },
   "Client application form extension for business processes": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуОбъекта","GetObjectURL"], ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ВыборДоступен","ChoiceAvailable"], ["РежимВыбора","ChoiceMode"], ["ПараметрыВыбора","ChoiceParameters"]
-    ]
+    "sha256": "28e6c0f64e4640d28ce6d598c0318e376c871197f5b6181d4c1eb484748f5290"
   },
   "Managed form extension for tasks": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуОбъекта","GetObjectURL"], ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ВыборДоступен","ChoiceAvailable"], ["РежимВыбора","ChoiceMode"], ["ПараметрыВыбора","ChoiceParameters"]
-    ]
+    "sha256": "28e6c0f64e4640d28ce6d598c0318e376c871197f5b6181d4c1eb484748f5290"
   },
   "Client application form extension for processings": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуОбработки","GetDataProcessorURL"]
-    ],
-    "properties": []
+    "sha256": "32000f5b40b258f19b628134cd6303bf44a607781bb0901935de5ae0ceaacc7b"
   },
   "Client application form extension for reports": {
+    "sha256": "72f367490090d9fabaa9e5d2d9de9ef6edf5f5a73e0d71e13bc022750eb75969",
     "methods": [
-      ["СкомпоноватьРезультат","ComposeResult"], ["СоздатьЭлементыФормыПользовательскихНастроек","CreateUserSettingsFormItems"], ["ПолучитьНавигационнуюСсылкуТекущихНастроекОтчета","GetCurrentReportSettingsURL"], ["ПолучитьНавигационнуюСсылкуТекущегоВариантаОтчета","GetCurrentReportVariantURL"],
-      ["ПолучитьТекущийРежимОтображенияРезультата","GetCurrentResultViewMode"], ["ПолучитьНавигационнуюСсылкуОтчета","GetReportURL"], ["ПолучитьРежимОтображенияРезультата","GetResultViewMode"], ["ПолучитьПодсказку","GetToolTip"],
-      ["УстановитьТекущиеПользовательскиеНастройки","SetCurrentUserSettings"], ["УстановитьТекущийВариант","SetCurrentVariant"], ["УстановитьРежимОтображенияРезультата","SetResultViewMode"]
-    ],
-    "properties": [
-      ["АвтоОтображениеСостояния","AutoShowState"], ["КлючТекущихПользовательскихНастроек","CurrentUserSettingsKey"], ["ПредставлениеТекущихПользовательскихНастроек","CurrentUserSettingsPresentation"], ["КлючТекущегоВарианта","CurrentVariantKey"],
-      ["ПредставлениеТекущегоВарианта","CurrentVariantPresentation"], ["ТипФормыОтчета","ReportFormType"], ["РежимОтображенияРезультата","ResultViewMode"], ["ПользовательскиеНастройкиМодифицированы","UserSettingsModified"],
-      ["ВариантМодифицирован","VariantModified"], ["ПрименениеРежимаОтображенияПриУстановкеРезультата","ViewModeApplicationOnSetResult"]
+      {
+        "name": "ПолучитьПодсказку",
+        "english_name": "GetToolTip",
+        "parameters": [
+          {
+            "name": "Область",
+            "is_optional": true
+          }
+        ]
+      }
     ]
   },
   "Client application form extension for constants": {
-    "methods": [
-      ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": []
+    "sha256": "26e5892d857b7cc3fc7810cb894d5eed335d1ade65976f9752f0b4aef3139f32"
   },
   "Managed form extension for record set": {
-    "methods": [
-      ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": []
+    "sha256": "26e5892d857b7cc3fc7810cb894d5eed335d1ade65976f9752f0b4aef3139f32"
   },
   "Client application form extension for information register records": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуЗаписи","GetRecordURL"], ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": []
+    "sha256": "d88b97e8be90fe33070ff5e133d7ab7d14b0d7ad7d6df66ea916dc34fcbbca5c"
   },
   "Client application form extension for objects": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуОбъекта","GetObjectURL"], ["Прочитать","Read"], ["Записать","Write"]
-    ],
-    "properties": [
-      ["ВыборДоступен","ChoiceAvailable"], ["РежимВыбора","ChoiceMode"], ["ПараметрыВыбора","ChoiceParameters"]
-    ]
+    "sha256": "28e6c0f64e4640d28ce6d598c0318e376c871197f5b6181d4c1eb484748f5290"
   },
   "Client application form extension for dynamic lists": {
-    "methods": [
-      ["ПолучитьНавигационнуюСсылкуТекущихНастроекСписка","GetCurrentListSettingsURL"], ["ПолучитьНавигационнуюСсылкуСписка","GetListURL"]
-    ],
-    "properties": []
+    "sha256": "ba5e46e68811e6f3c11176df6857a45ad583cd04635d8320d17ce34061b2533b"
   },
   "Client application form extension for settings composer": {
-    "methods": [
-      ["СоздатьЭлементыФормыПользовательскихНастроек","CreateUserSettingsFormItems"]
-    ],
-    "properties": [
-      ["НастройкиМодифицированы","SettingsModified"], ["ПользовательскиеНастройкиМодифицированы","UserSettingsModified"]
-    ]
+    "sha256": "92382aeba75badd21008ec64592356d2a0b8e02d8810c1affaa712388fab3547"
   }
 }

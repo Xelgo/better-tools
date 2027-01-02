@@ -874,6 +874,19 @@ class McpCheck(unittest.TestCase):
         messages = [row["message"] for row in self.ws.events.read(0)["entries"]]
         self.assertEqual(messages.count("BSL Analyzer запустится без дополнений к справке 1С."), 1)
 
+    def test_module_first_launch_without_cli_warns(self):
+        self.installed_help(upstream=False)
+        self.serve()
+        manager = "Catalogs/Товары/Ext/ManagerModule.bsl"
+        self.write("ОШИБКА", manager)
+        with patch.object(bsl_service.AnalyzerInstall, "select", return_value=("module", sys.executable)), \
+                patch.object(bsl_service.AnalyzerInstall, "installed", return_value=False):
+            self.start(module=manager)
+        self.assertEqual(self.reply["platform"]["source"], "installed")
+        self.assertIsNone(self.language.corpus)
+        self.assertIn("неизвестные имена", self.reply["nameCheckWarning"])
+        self.assertEqual([r["corpus"] for r in self.log() if r["method"] == "initialize"], [""])
+
     def test_user_help_wins(self):
         self.installed_help()
         self.serve()

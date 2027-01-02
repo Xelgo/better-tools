@@ -815,6 +815,8 @@ class LanguageServer(Documents):
                     process.stdin.close()
                 with suppress(OSError):
                     process.stdout.close()
+            if self.corpus:
+                self.corpus.lease.close()
             if self.analysis_dir:
                 self.analysis_dir.cleanup()
 

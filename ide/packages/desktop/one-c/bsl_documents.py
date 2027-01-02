@@ -7,6 +7,7 @@ from hashlib import sha256
 import re
 import time
 
+from bsl_corpus import supported as supported_help
 from bsl_dependencies import DESCRIPTOR
 from language import tr
 
@@ -23,6 +24,44 @@ MANAGERS = {
 }
 
 
+# These types normally match without additions. A different archive may still
+# fail the analyzer's exact check, or predate all of its attestations.
+OTHER_MANAGERS = {
+    "Documents": "Документ", "DataProcessors": "Обработка", "Reports": "Отчет",
+    "InformationRegisters": "РегистрСведений", "CalculationRegisters": "РегистрРасчета",
+    "ExchangePlans": "ПланОбмена", "BusinessProcesses": "БизнесПроцесс", "Tasks": "Задача", "Constants": "Константа",
+}
+FORM_EXTENSIONS = {
+    "Catalog": "catalogs", "Document": "documents", "ChartOfCharacteristicTypes": "chart of characteristics types",
+    "BusinessProcess": "business processes", "Task": "tasks", "DataProcessor": "processings", "Report": "reports",
+    "Constants": "constants", "List": "dynamic lists", "DataCompositionSettingsComposer": "settings composer",
+    "InformationRegisterRecord": "information register records",
+}
+
+
+def unchecked_form(dump, rel, incomplete):
+    extensions = {name.partition(" form extension for ")[2] for name in incomplete if " form extension for " in name}
+    ordinary = any(name == "Form" or name.endswith(" form extension") for name in incomplete)
+    if not extensions and not ordinary:
+        return False
+    from form_events import owner_kind
+    from metadata import xml
+    from xml.etree.ElementTree import ParseError
+    try:
+        root = xml(dump.path(rel.removesuffix("/Module.bsl") + ".xml"))
+    except (OSError, ValueError, ParseError):
+        return True
+    kind = owner_kind(root)
+    if not kind:
+        return root.find("BaseForm") is not None
+    if kind.endswith("RecordSet"):
+        return "record set" in extensions
+    if kind in FORM_EXTENSIONS:
+        return FORM_EXTENSIONS[kind] in extensions
+    # An opaque main attribute makes every managed extension a candidate.
+    return bool(extensions)
+
+
 def unchecked_names(server, rel):
     form = rel.endswith("/Ext/Form/Module.bsl")
     obj = rel.endswith("/Ext/ObjectModule.bsl")
@@ -30,8 +69,14 @@ def unchecked_names(server, rel):
         return True
     if not server.platform or server.platform.get("source") != "installed":
         return False
+    group = rel.partition("/")[0]
+    version = server.platform.get("version")
+    # Without a corrected package, warn for known gaps. Below the analyzer's
+    # minimum even the usually complete manager and record set lists are ignored.
+    check_all = server.corpus is not None or (version and not supported_help(version))
     if form:
-        owner = "ClientApplicationForm"
+        return (not server.corpus or "ClientApplicationForm" in server.corpus.incomplete
+                or unchecked_form(server.dump, rel, server.corpus.incomplete))
     elif obj and server.dump.external:
         if not server.corpus:
             return True
@@ -43,9 +88,14 @@ def unchecked_names(server, rel):
         except (ValueError, OSError):
             return True
     elif obj:
-        owner = {"DataProcessors": "ОбработкаОбъект", "Reports": "ОтчетОбъект"}.get(rel.split("/")[0])
+        owner = {"DataProcessors": "ОбработкаОбъект", "Reports": "ОтчетОбъект"}.get(group)
     elif rel.endswith("/Ext/ManagerModule.bsl"):
-        owner = MANAGERS.get(rel.split("/")[0])
+        owner = MANAGERS.get(group)
+        if check_all and group in OTHER_MANAGERS:
+            owner = OTHER_MANAGERS[group] + "Менеджер"
+    elif check_all and rel.endswith("/Ext/RecordSetModule.bsl") and group.endswith("Registers"):
+        kind = MANAGERS.get(group, "").removesuffix("Менеджер") or OTHER_MANAGERS.get(group)
+        owner = kind and kind + "НаборЗаписей"
     elif rel.endswith("/Ext/ValueManagerModule.bsl"):
         owner = "КонстантаМенеджерЗначения"
     else:
