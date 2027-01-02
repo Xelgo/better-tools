@@ -19,6 +19,7 @@ import project_writes as writes
 from properties import _spans, inspect_xml
 from storage import checked, project_lock
 import usages
+from workspace_mcp import sources_changed
 
 
 STALE = "Исходники или правила поддержки изменились. Повторите обзор переименования."
@@ -524,6 +525,8 @@ def run(workspace, body, *, apply=False):
             if wizard:
                 plan.replace_modules(body.get("selected"), expected)
             result.update(plan.publish())
+            if not wizard:
+                sources_changed(workspace, dump, result["files"])
 
     changes, attention = report["changes"], report["attention"]
     total = len(changes) + len(attention)

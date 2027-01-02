@@ -39,6 +39,8 @@ BetterTools разрабатываем как кроссплатформенно
 
 Для разбора замечаний убери `summaryOnly`. Передавай `snapshot`, прежние фильтры и `offset=nextOffset` до `nextOffset=null`. Если снимок устарел (`expired`) или нужна проверка после новой правки, начни без `snapshot` и `offset`. [Описание инструмента](docs/guide.md#замечания-bsl-по-проекту).
 
+Если в ответе есть `retryAfterSeconds`, подожди указанное число секунд и повтори проверку без снимка. `nameCheckModules` показывает, в скольких проверенных модулях под отбором по объекту и пути анализатор может пропустить неизвестное имя или вызов.
+
 ## Обновления BSL Analyzer
 
 При изменении интеграции или версии сверять этот реестр с [движком](https://github.com/itrous/bsl-analyzer) и дополнять его в том же PR. Один постоянный ID на сценарий, даже при переименовании правила. Для новой доработки указать задачу BetterTools, место в коде, воспроизведение, тест и задачу или PR движка. Если соответствия нет, записать причину и повторять поиск по симптомам и коду при каждом обновлении.
@@ -94,6 +96,8 @@ git log --all --fixed-strings --grep="BSL-Link: builtin " --format="%H %s%n%(tra
 Для `compile-severity` решение `add`, затем `narrow`. В методах с `#Удаление` или `#Вставка` заголовок цикла может меняться (`CompileErrors.test_loop_header_replaced_in_extension`). Отдельной задачи движка про уровень этих сообщений не найдено. При обновлении повторить поиск по `SemicolonPresence`, `MisplacedLoopControl` и пропуску разделителя между операторами.
 
 Проверка 31.12.2026 для #399, версия 0.4.11. Решение для `form-object-call` — `add`. В CLI `analyze` оба варианта проходят без замечаний. Отдельной задачи движка не найдено. [855](https://github.com/itrous/bsl-analyzer/issues/855) охватывает только `Метаданные()`. Повторять поиск по `РеквизитФормыВЗначение`, `FormDataStructure`, `UnresolvedMethodCall` и экспортным методам модуля объекта при каждом обновлении.
+
+Для #660 на 0.4.11 решение по `metadata-reload` — `narrow`. После изменения XML загрузку запускает только проверка MCP. См. `Problems.test_manual_xml_keeps_reports_until_agent_check` и `Projects.test_agent_adds_attribute_then_checks_panel_before_watcher`. Для `form-names` решение `keep`. В `bsl_problems.py` метод `publish` сохраняет признак неполной проверки имён. Отбор и страницы проверяет `Problems.test_name_check_modules_counted_once_per_report`.
 
 Восемь прежних PR объединены после выпуска 0.4.11. Для каждого итогового SHA сравнение с v0.4.11 дало `behind`. Версия и решения `keep` не меняются.
 

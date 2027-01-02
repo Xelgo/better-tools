@@ -22,7 +22,7 @@ from reader_processes import OperationStopped
 from sources import METADATA_DIRS, inventory
 from storage import checked, in_workspace, process_env
 from sync_hashes import project_hashes, stamp_reader, verified_digest
-from workspace_mcp import DEFAULT_HASH_THREADS
+from workspace_mcp import DEFAULT_HASH_THREADS, sources_changed
 
 
 def watcher_command(rust=True):
@@ -112,9 +112,10 @@ class ProjectIndex:
 
 
 class SourceGuard:
-    def __init__(self, projects, folder, events, *, threads=DEFAULT_HASH_THREADS, on_hashes=None):
+    def __init__(self, projects, folder, events, *, threads=DEFAULT_HASH_THREADS, on_hashes=None, workspace=None):
         self.threads = threads
         self.on_hashes = on_hashes
+        self.workspace = workspace
         self.token = uuid4().hex
         self.stopped = threading.Event()
         self.folder = folder
@@ -220,9 +221,13 @@ class SourceGuard:
                 return heard, str(error)
         return heard, tr("Код завершения: {returncode}", {'returncode': format(proc.returncode)})
 
-    def publish(self, key, paths):
+    def publish(self, key, paths, *, from_cache=False):
         if paths is not None and not paths:
             return
+        if paths and self.workspace:
+            sources_changed(self.workspace, self.workspace.dumps.get(key), paths)
+        if from_cache and len(paths) > 1024:
+            paths = None
         with self.lock:
             self.revision += 1
             self.history.append((self.revision, key, paths))
@@ -370,7 +375,7 @@ class SourceGuard:
                     nested = item.update(paths, activity, self.threads)
                     activity.control.commit()
                     if nested:
-                        self.publish(key, nested if len(nested) <= 1024 else None)
+                        self.publish(key, nested, from_cache=True)
                     continue
                 item.reusable = False
                 previous = item.hashes
@@ -381,7 +386,7 @@ class SourceGuard:
                 if previous is not None and previous != item.hashes:
                     changed = previous.keys() ^ item.hashes.keys()
                     changed.update(p for p, value in previous.items() if item.hashes.get(p) != value)
-                    self.publish(key, changed if len(changed) <= 1024 else None)
+                    self.publish(key, changed, from_cache=True)
             except (OSError, ValueError, RuntimeError, OperationStopped) as error:
                 item.hashes = None
                 item.reusable = False

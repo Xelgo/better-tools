@@ -302,17 +302,25 @@ async function checkFile(api, path, project, args, write) {
   // Leave room for the envelope under the Reader's 32 MiB request limit.
   const before = write?.before;
   const compare = before && Buffer.byteLength(JSON.stringify(before)) < 32 * 1024 * 1024 - 16384;
-  const reply = await api("bsl", path, { action: "checkFile", saved: true,
+  const check = () => api("bsl", path, { action: "checkFile", saved: true,
     ...(compare && { before }),
     ...(method && { method }),
     ...(write && { revision: write.revision, checkDeadline: write.deadline ?? Date.now() + 20000 }) });
+  let reply = await check();
+  while (!write?.deadline && reply.reason === "metadataReload" && Date.now() < deadline) {
+    await delay(Math.min(250, Math.max(0, deadline - Date.now())));
+    reply = await check();
+  }
   const tabs = moduleTabs(reply.tabs);
   const file = { modulePath, project, tabs };
   // Without a result there is no total: an agent must not read it as a module without errors.
   if (!reply.items || reply.skipped) {
     const state = reply.skipped ? "skipped" : reply.state;
-    if (reply.reason === "metadataReload")
-      return { ...file, state: "starting", reason: reply.reason, message: reply.message };
+    if (reply.reason === "metadataReloadFailed")
+      return { ...file, state, reason: reply.reason, message: MESSAGES.failed };
+    if (reply.reason === "metadataReload" || reply.reason === "inputsChanged")
+      return { ...file, state: reply.reason === "metadataReload" ? "starting" : "stale",
+        reason: reply.reason, message: reply.message, retryAfterSeconds: reply.retryAfterSeconds };
     if (state === "starting" && reply.reason)
       return { ...file, state, reason: reply.reason, elapsedSeconds: reply.elapsedSeconds,
         message: reply.reason + ". Модуль ещё не проверен. Повторите вызов." };

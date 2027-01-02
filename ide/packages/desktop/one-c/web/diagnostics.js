@@ -548,7 +548,6 @@ window.bslDiagnostics = (() => {
     reloading.add(id);
     for (const [path, entry] of live) if (projects.forPath(path) === root) entry.request = null;
     for (const path of diskRequests.keys()) if (projects.forPath(path) === root) diskRequests.delete(path);
-    for (const path of reports.keys()) if (projects.forPath(path) === root) replace(path);
     refresh();
   }
   function reload(root) {
@@ -578,16 +577,6 @@ window.bslDiagnostics = (() => {
 
   /** The rows of closed modules from the last check of the project follow their files. */
   function filesChanged(paths, reset) {
-    const metadata = new Set();
-    for (const path of paths) {
-      const root = projects.forPath(path);
-      if (root && /\.xml$/i.test(path) && !/^ConfigDumpInfo\.xml$/i.test(path.slice(root.project.prefix.length)))
-        metadata.add(root.workspaceId);
-    }
-    if (metadata.size) for (const root of projects.nodes) {
-      if (tracking.has(root.workspaceId) && (metadata.has(root.workspaceId) || metadata.has(root.project.owner) ||
-          root.project.visibleExtensions?.some(id => metadata.has(id)))) reload(root);
-    }
     if (reset) for (const root of projects.nodes) {
       const id = root.workspaceId;
       if (!root.cfg || !tracking.has(id) || !reset(root)) continue;
@@ -598,7 +587,7 @@ window.bslDiagnostics = (() => {
       const project = projects.forPath(path);
       if (!project || !tracking.has(project.workspaceId)) continue;
       const rel = path.slice(project.project.prefix.length);
-      if (!/\.bsl$/i.test(rel)) continue;
+      if (!/\.bsl$/i.test(rel) && !/^CommonModules\/[^/]+\.xml$/i.test(rel)) continue;
       if (live.has(path)) saved(path);
       else {
         changedSource(path);

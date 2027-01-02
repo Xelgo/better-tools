@@ -3,7 +3,6 @@ from language import error_text, localized, render, tr
 from concurrent.futures import Future
 from hashlib import sha256
 from pathlib import Path
-import filecmp
 import json
 import os
 import re
@@ -505,15 +504,6 @@ class LanguageServer(Documents):
         self._refresh_external()
         return target
 
-    def _refresh_external(self):
-        """Saved modules and forms reach the copy that the analyzer reads."""
-        for candidate in _candidates(self.dump.source_root, set(), True):
-            rel = Path(candidate).relative_to(self.dump.root)
-            source, destination = self.dump.path(rel.as_posix()), self.external_root / rel
-            if not destination.is_file() or not filecmp.cmp(source, destination):
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, destination)
-
     @staticmethod
     def _configuration_snapshot(source, target):
         # On direct open [source].exclude would also remove the EPF root
@@ -710,7 +700,6 @@ class LanguageServer(Documents):
             self.preparing = None
             if self.activity:
                 self.activity.log.step(tr("Запуск языкового сервера"))
-        self.problems.prime()
         folder = self._analysis_root()
         with self.lifecycle:
             # A cancelled start must not launch a process after the settings are ready.

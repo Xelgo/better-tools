@@ -1399,8 +1399,8 @@ class Handler(WebFileHandler):
                     self.reply(dict(windows=windows))
                     return
                 payload = workspace.change(body, writer=self.server.writer)
-                if agent and "projects" in payload and "revision" in payload:
-                    self.server.modules.workspace(payload["revision"], projectId=payload.get("addedProjectId"))
+                if agent:
+                    self.server.modules.workspace_changed(workspace, body, payload)
                 if not payload.get("missingBase") and not body.get("createBase"):
                     workspace.events.completed(self.path, body, payload)
                 self.reply(payload)
@@ -1518,7 +1518,7 @@ class Handler(WebFileHandler):
                                     payload['externalBuild'] = workspace.external_build_status(project)
                     else:
                         payload=save(dump,body,self.path=='/api/preview')
-                    if self.path == '/api/save' and 'X-Better-Tools-Workspace' in self.headers:
+                    if self.path in ('/api/save', '/api/create') and 'X-Better-Tools-Workspace' in self.headers:
                         self.server.modules.saved(workspace, dump, address, body, payload)
                     qualify(payload,scope)
                 workspace.events.completed(self.path, body, payload)

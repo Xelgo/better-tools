@@ -54,6 +54,62 @@ class Problems(McpArea):
         self.assertNotIn("total", result)
         finish(self.server)
 
+    def watcher(self):
+        # Deliver the exact batch synchronously, without an OS watcher or a cache worker.
+        with patch("source_guard.SourceGuard.observe"), patch("source_guard.SourceGuard.run"), patch("projects.BaseStatus"):
+            self.ws.start_guard()
+        return self.ws.sources
+
+    def test_saved_calls_do_not_walk_project(self):
+        self.start()
+        revision = self.ask("read_module_source", MAIN, modulePath=COMMON)["revision"]
+        with patch("bsl_problems.inventory", wraps=inventory) as inventories, \
+                patch.object(bsl_service, "_candidates", wraps=bsl_service._candidates) as walks:
+            result = self.ask("write_module_source", MAIN, modulePath=COMMON, revision=revision,
+                              source=method("Показать", "    // edited\n"), check=True)
+            self.assertEqual(result["check"]["state"], "checked")
+            self.assertEqual((inventories.call_count, walks.call_count), (0, 0))
+            self.assertEqual(self.ask("check_module", MAIN, modulePath=COMMON)["state"], "checked")
+            self.assertEqual((inventories.call_count, walks.call_count), (0, 0))
+
+    def test_manual_xml_keeps_reports_until_agent_check(self):
+        self.start()
+        self.settings()
+        watcher = self.watcher()
+        scan = self.server.problems
+        old = scan.reports[COMMON]
+        xml = "Catalogs/Товары/Forms/Карточка/Ext/Form.xml"
+        write(self.root, xml, "<Form/>")
+        self.diagnose.reset_mock()
+        with patch("bsl_problems.inventory", wraps=inventory) as inventories, \
+                patch.object(scan.metadata, "reload") as reload:
+            watcher.publish("main", {xml})
+            self.assertEqual(self.server.assist(dict(action="diagnostic", path=EMPTY, text="// draft"))["items"],
+                             self.rows[EMPTY])
+            self.assertCountEqual(self.server.assist(dict(action="projectFiles"))["paths"], [COMMON, EMPTY])
+            self.assertIs(scan.reports[COMMON], old)
+            self.assertIsNone(scan.worker)
+            reload.assert_not_called()
+            self.diagnose.assert_called_once()
+            result = self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)
+            self.assertEqual((result["reason"], result["retryAfterSeconds"]), ("metadataReload", 2))
+            finish(self.server)
+            reload.assert_called_once()
+            watcher.publish("main", {xml})
+            self.assertEqual(self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)["state"], "checked")
+            reload.assert_called_once()
+            inventories.assert_not_called()
+
+    def test_name_check_modules_counted_once_per_report(self):
+        with patch("bsl_documents.unchecked_names", side_effect=lambda server, rel: rel == COMMON) as names:
+            self.start()
+            self.assertEqual(self.query(summaryOnly=True)["nameCheckModules"], 1)
+            self.assertEqual(self.query(modulePath=EMPTY)["nameCheckModules"], 0)
+            page = self.query(modulePath=COMMON, limit=1)
+            self.assertEqual(page["nameCheckModules"], 1)
+            self.assertEqual(self.query(modulePath=COMMON, snapshot=page["snapshot"], offset=1)["nameCheckModules"], 1)
+            self.assertCountEqual([c.args[1] for c in names.call_args_list], [COMMON, EMPTY])
+
     def test_filters_grouping_and_profile(self):
         self.start()
         all_rows = self.query()
@@ -337,6 +393,7 @@ class Problems(McpArea):
         path = "CommonModules/Общий.xml"
         self.panel()
         write(self.root, path, descriptor("CommonModule", "Общий", "", "<Server>false</Server>"))
+        self.watcher().publish("main", {path})
         self.reload_xml()
         self.assertEqual(self.diagnose.call_count, 2)
 
@@ -360,8 +417,9 @@ class Problems(McpArea):
         sent = Event()
         self.server._send.side_effect = lambda **kw: sent.set() if kw["method"] == "workspace/didChangeWatchedFiles" else None
         write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+        self.watcher().publish("main", {"Catalogs/Товары.xml"})
         try:
-            reply = self.ask("check_module", MAIN, modulePath=COMMON)
+            reply = self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)
             self.assertEqual((reply["state"], reply["reason"]), ("starting", "metadataReload"))
             self.assertNotIn("total", reply)
             self.assertTrue(sent.wait(5))
@@ -532,11 +590,66 @@ class Problems(McpArea):
         self.assertEqual(page["diagnostics"][0]["line"], 3)
         self.assertEqual(self.query()["total"], 6)
 
-    def test_retry_initial_inventory_and_ignore_dump_info(self):
+    def test_disappearing_file_during_inventory_and_snapshot(self):
+        def stale(result):
+            self.assertEqual((result["state"], result["reason"], result["retryAfterSeconds"]),
+                             ("stale", "inputsChanged", 2))
+            self.assertNotIn("total", result)
+
+        with patch("bsl_problems.inventory", side_effect=FileNotFoundError):
+            stale(self.query())
+        self.start()
         baseline = inventory(self.server, set())
-        with patch("bsl_problems.inventory", side_effect=[FileNotFoundError, baseline]):
-            self.server.problems.prime()
-        self.assertIs(self.server.problems.inventory, baseline)
+        with patch("bsl_problems.inventory", side_effect=[baseline, FileNotFoundError]):
+            stale(self.query())
+        with patch.object(self.server, "_check_file", side_effect=FileNotFoundError):
+            stale(self.ask("check_module", MAIN, modulePath=COMMON))
+        self.assertEqual(self.query()["state"], "checked")
+        (self.root / COMMON).rename(self.folder / "moved.bsl")
+        stale(self.ask("check_module", MAIN, modulePath=COMMON))
+
+    def test_disappearing_module_during_scan(self):
+        entered, release = self.hold(EMPTY)
+        try:
+            self.assertEqual(self.query()["state"], "running")
+            self.assertTrue(entered.wait(5))
+            (self.root / EMPTY).rename(self.folder / "moved.bsl")
+        finally:
+            release.set()
+            finish(self.server)
+        result = self.query()
+        self.assertEqual((result["state"], result["reason"], result["retryAfterSeconds"]),
+                         ("stale", "inputsChanged", 2))
+        self.assertNotIn("total", result)
+        self.start()
+        self.assertEqual(self.query()["checkedModules"], 1)
+
+    def test_disappearing_file_during_reload(self):
+        self.start()
+        self.settings()
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+        current = inventory(self.server, set())
+        with patch("bsl_problems.inventory", side_effect=[current, FileNotFoundError]):
+            self.assertEqual(self.query()["reason"], "metadataReload")
+            finish(self.server)
+        stale = self.query()
+        self.assertEqual((stale["state"], stale["reason"], stale["retryAfterSeconds"]), ("stale", "inputsChanged", 2))
+        with patch.object(self.server.problems.metadata, "reload") as reload:
+            self.start()
+            reload.assert_called_once()
+        self.assertEqual(self.query()["state"], "checked")
+
+    def test_failed_restart_ends_saved_check(self):
+        self.settings()
+        self.server.problems.metadata_changed()
+        with patch("bsl_reload.LOAD_TIMEOUT", 0), patch.object(self.server.problems.metadata, "restart",
+                                                              side_effect=RuntimeError("private")) as restart:
+            result = self.ask("check_module", MAIN, modulePath=COMMON)
+            self.assertEqual((result["state"], result["reason"]), ("failed", "metadataReloadFailed"))
+            self.assertNotIn("private", str(result))
+            restart.assert_called_once()
+
+    def test_ignore_dump_info(self):
         self.start()
         write(self.root, "ConfigDumpInfo.xml", "<test/>")
         self.assertEqual(self.query()["state"], "checked")
@@ -821,17 +934,27 @@ class Projects(McpArea):
         write(root, EMPTY, method("Показать"))
         server = self.ws.language(self.ws.resolve(EMPTY)[0])
         server.state, server.diagnostics, server.pull = "ready", True, True
-        server.problems.prime()
         result = self.ask("apply_metadata_changes", MAIN, operations=[created("Catalog.Товары.Attribute.Цена",
                                                                               "Number(15,2)")])
         self.assertNotIn("error", result)
         self.assertIs(self.ws.language(server.dump), server)
-        with patch("bsl_reload.QUIET", 0), patch.object(server.problems.metadata, "reload") as reload:
-            answer = server.assist(dict(action="checkFile", path=EMPTY))
-            self.assertEqual(answer["reason"], "metadataReload")
-            self.assertNotIn("items", answer)
+        with patch("bsl_reload.QUIET", 0), patch.object(server.problems.metadata, "reload") as reload, \
+                patch.object(server, "_send"), patch.object(server, "_collect_diagnostics", return_value=dict(items=[])), \
+                patch("bsl_problems.inventory", wraps=inventory) as inventories:
+            self.assertEqual(server.assist(dict(action="checkFile", path=EMPTY))["items"], [])
+            reload.assert_not_called()
+            self.assertIsNone(server.problems.worker)
+            answer = self.ask("check_module", MAIN, modulePath=EMPTY, waitSeconds=0)
+            self.assertEqual((answer["reason"], answer["retryAfterSeconds"]), ("metadataReload", 2))
+            self.assertNotIn("total", answer)
             finish(server)
             reload.assert_called_once()
+            self.assertEqual(self.ask("check_module", MAIN, modulePath=EMPTY)["state"], "checked")
+            self.assertNotIn("error", self.ask("create_metadata", MAIN, fqn="Catalog.Цены"))
+            self.assertEqual(self.ask("check_module", MAIN, modulePath=EMPTY)["state"], "checked")
+            finish(server)
+            self.assertEqual(reload.call_count, 2)
+            inventories.assert_not_called()
 
     def test_no_loading_signal_restarts_and_reopens_editor(self):
         self.enterContext(patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=sys.executable))

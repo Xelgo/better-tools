@@ -628,11 +628,46 @@ class OutsideChanges(Browser):
                     }
                     return rpc(body);
                 };
-                bslDiagnostics.filesChanged(["Catalogs/Товары.xml"]);
+                bslDiagnostics.filesChanged([], root => root.workspaceId === "main");
             }""")
             page.wait_for_function("check => asked.includes('loading') && asked.includes(check)", arg=check)
             asked = page.evaluate("asked")
             self.assertLess(asked.index("loading"), asked.index(check))
+
+    def test_xml_keeps_closed_rows_and_editor_markers(self):
+        with self.session() as page:
+            page.evaluate("""() => {
+                window.requests = [];
+                bslContext.ensureStarted = async () => "ready";
+                bslContext.rpc = async ({action, path}) => {
+                    if (["projectFiles", "dependents", "checkFile", "diagnostic"].includes(action)) requests.push(action);
+                    if (action === "projectFiles") return {paths:[%r, %r]};
+                    if (action === "dependents") return {paths:[]};
+                    return {items:[{code:"ParseError", severity:1, message:path,
+                        range:{start:{line:0,character:0},end:{line:0,character:1}}}]};
+                };
+                $("problems").hidden || $("toggleProblems").click();
+                $("toggleProblems").click();
+            }""" % (COMMON, MANAGER))
+            open_module(page, MANAGER)
+            page.wait_for_function("!$('checkProject').disabled")
+            page.evaluate("$('checkProject').click()")
+            page.wait_for_function("bslDiagnostics.scanProcess()?.state === 'done' && $('problemErrors').textContent === '2'")
+            result = page.evaluate("""() => {
+                requests.length = 0;
+                const timer = window.setTimeout;
+                const scheduled = [];
+                try {
+                    window.setTimeout = fn => scheduled.push(fn.name);
+                    bslDiagnostics.filesChanged(["Catalogs/Товары.xml", "Catalogs/Товары/Forms/Карточка/Ext/Form.xml"]);
+                } finally { window.setTimeout = timer; }
+                return [scheduled, requests, $("problemErrors").textContent,
+                    monaco.editor.getModelMarkers({resource:active.model.uri}).map(m => m.message)];
+            }""")
+            self.assertEqual(result, [[], [], "2", [MANAGER]])
+            page.evaluate('bslDiagnostics.filesChanged(["CommonModules/Общий.xml"])')
+            page.wait_for_function("requests.includes('dependents')")
+            self.assertEqual(page.evaluate("requests"), ["dependents"])
 
     def test_explicit_scan_waits_for_metadata(self):
         with self.session() as page:

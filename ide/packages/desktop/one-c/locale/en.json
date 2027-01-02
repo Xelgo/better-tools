@@ -3259,6 +3259,7 @@
   "Файлы изменились после сравнения. Откройте его ещё раз.": "Files changed after comparison. Reopen it.",
   "Файлы или индекс изменились. Обновите состояние Git.": "Files or the index have changed. Refresh Git status.",
   "Файлы незавершённого импорта сохранены в {path}": "Incomplete import files were saved in {path}",
+  "Файлы проекта меняются. Повторите проверку через две секунды.": "Project files are changing. Repeat the check in two seconds.",
   "Файлы сборки в bin исключены из операций Git.": "Git operations exclude build outputs in bin.",
   "Фактический размер": "Actual size",
   "Фамилия": "Last name",

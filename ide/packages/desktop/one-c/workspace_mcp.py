@@ -39,6 +39,36 @@ def workspaces(current):
     return dict(current=areas[root_key(current)], workspaces=list(areas.values()))
 
 
+def sources_changed(workspace, dump, paths):
+    """Record inputs for the next agent check, including changes to a base configuration."""
+    if dump is None or not workspace.languages:
+        return
+    xml = [dump.root / p for p in paths if p.lower().endswith(".xml") and p.lower() != "configdumpinfo.xml"]
+    for server in workspace.languages.copy().values():
+        if server.state not in ("starting", "ready"):
+            continue
+        if xml and dump in (server.dump, server.base_dump, *server.dependencies):
+            server.problems.metadata_changed(xml)
+        if dump is server.dump and dump.external:
+            with server.problems.lock:
+                server.problems.external_modules.update(dump.root / p for p in paths if p.lower().endswith(".bsl"))
+
+
+def saved_sources(workspace, dump, body, payload):
+    paths = list(payload.get("paths", ()))
+    rel = body["path"]
+    if "createdRevision" in payload:
+        paths.append(payload["item"]["path"])
+    if payload.get("revision") != body.get("revision") and ("revision" in payload or payload.get("saved")):
+        paths.append(rel)
+    paths.extend(row["path"] for row in payload.get("subsystemsChanged", ()))
+    for key, name in (("schedule", "Schedule"), ("picture", "Picture")):
+        if key in body and payload[key].get("revision") != body[key].get("revision"):
+            paths.append(rel[:-4] + "/Ext/" + name + ".xml")
+    if paths:
+        sources_changed(workspace, dump, paths)
+
+
 class ModuleWindows:
     """One event stream per IDE window. MCP compares tabs with saved modules without receiving draft text."""
 
@@ -75,11 +105,16 @@ class ModuleWindows:
             return sum(self._send(window, topic="event: workspace\n", revision=revision, **command)
                        for window in self.windows.copy())
 
+    def workspace_changed(self, workspace, body, payload):
+        if body.get("op") in ("borrow", "refreshForm") and payload.get("paths"):
+            key = payload["project"]
+            scope = "@" + key + "/"
+            sources_changed(workspace, workspace.dumps.get(key), [p.removeprefix(scope) for p in payload["paths"]])
+        if "projects" in payload and "revision" in payload:
+            self.workspace(payload["revision"], projectId=payload.get("addedProjectId"))
+
     def saved(self, workspace, dump, address, body, payload):
-        if address.lower().endswith(".xml") and payload.get("revision") != body.get("revision"):
-            for server in workspace.languages.copy().values():
-                if dump in (server.dump, server.base_dump, *server.dependencies):
-                    server.problems.metadata_changed()
+        saved_sources(workspace, dump, body, payload)
         if address.lower().endswith(".bsl") and payload["revision"] != body["revision"]:
             self.changed(address, payload["revision"])
         elif "bindCommand" in body:

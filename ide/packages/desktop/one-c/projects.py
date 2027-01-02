@@ -308,7 +308,7 @@ class Workspace:
     @workspace_method
     def start_guard(self):
         projects = [p for p in self.state["projects"] if p["kind"] != EXTERNAL_FOLDER]
-        self.sources = SourceGuard(projects, self.runtime / "sync", self.events,
+        self.sources = SourceGuard(projects, self.runtime / "sync", self.events, workspace=self,
                                    threads=self.hash_threads, on_hashes=self.bases_changed)
         if not self.base_status:
             self.base_status = BaseStatus(self)

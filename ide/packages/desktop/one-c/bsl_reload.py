@@ -3,7 +3,7 @@ from pathlib import Path
 import threading
 
 QUIET = 2
-LOAD_TIMEOUT = 300
+LOAD_TIMEOUT = 60
 
 
 class LspError(RuntimeError):
@@ -24,6 +24,7 @@ class Metadata:
         self.server = server
         self.workspace = None
         self.dirty = False
+        self.seen = {}
         self.changed = threading.Event()
         self.finished = threading.Event()
         self.waiting = False
@@ -43,7 +44,6 @@ class Metadata:
 
     def mark(self):
         # Called under the scan lock. A second write resets the quiet period, a poll does not.
-        self.dirty = True
         self.changed.set()
 
     def reload(self):

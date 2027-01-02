@@ -3,13 +3,16 @@ from bisect import bisect_right
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import ExitStack, contextmanager
+import filecmp
 from hashlib import sha256
+from pathlib import Path
 import re
+import shutil
 import time
 
 from bsl_corpus import supported as supported_help
 from bsl_dependencies import DESCRIPTOR
-from bsl_problems import BackgroundCheck, YieldCheck, reloading
+from bsl_problems import BackgroundCheck, YieldCheck, inputs_changed, reloading
 from language import tr
 
 
@@ -478,12 +481,31 @@ class Documents:
             elif not self.skip_analyzer and draft != text:
                 self._sync(uri, draft)
 
+    def _refresh_external(self, path=None):
+        """A saved check also needs sibling modules in the analyzer's private copy."""
+        from bsl_service import _candidates
+        if path is None:
+            files = set(map(Path, _candidates(self.dump.source_root, set(), True)))
+            with self.problems.lock:
+                self.problems.external_modules.update(p for p in files if p.suffix.lower() == ".bsl")
+        else:
+            with self.problems.lock:
+                files = self.problems.external_modules | {path}
+        for candidate in files:
+            rel = candidate.relative_to(self.dump.root)
+            source, destination = self.dump.path(rel.as_posix()), self.external_root / rel
+            if source != candidate or not source.is_file():
+                continue
+            if not destination.is_file() or not filecmp.cmp(source, destination):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+
     def _check_write(self, body, uri, path):
         try:
             check = SavedCheck(body, path)
             check.remaining()
             if self.external_root:
-                self._refresh_external()
+                self._refresh_external(path)
             # Keep the document free while waiting so its editor can interrupt the comparison.
             with self._buffers(uri, check=check):
                 check.remaining()
@@ -491,7 +513,9 @@ class Documents:
                     return dict(state="failed")
                 return self._check_file(uri, body["path"], path, True, check)
         except StaleCheck:
-            return dict(state="stale")
+            return dict(state="stale") if path.is_file() else inputs_changed()
+        except FileNotFoundError:
+            return inputs_changed()
         except TimeoutError:
             return dict(state="timeout")
         except (RuntimeError, OSError):
@@ -542,13 +566,18 @@ class Documents:
         if background or action == 'status':
             return self._assist(body, background)
         checks = action in ("projectFiles", "diagnostic", "checkFile") and self.diagnostics and not self.skip_checks
-        pending = checks and self.state == "ready" and self.problems.prepare(body)
-        if pending and (action != "diagnostic" or body.get("preview")):
+        metadata = self.problems.metadata
+        saved = checks and action == "checkFile" and body.get("saved") and self.state == "ready"
+        epoch = metadata.serial
+        if saved and (pending := self.problems.prepare()):
+            return pending
+        if checks and metadata.dirty and self.problems.worker and (action != "diagnostic" or body.get("preview")):
             return reloading()
-        epoch = self.problems.metadata.serial
         with self.problems.priority():
             result = self._assist(body, False)
-        if checks and (self.problems.metadata.dirty or epoch != self.problems.metadata.serial):
+        if saved and metadata.changed.is_set() and (pending := self.problems.prepare()):
+            return pending
+        if checks and (metadata.dirty and self.problems.worker or epoch != metadata.serial):
             return reloading()
         return result
 
@@ -585,6 +614,10 @@ class Documents:
                 or path.suffix.lower() != '.bsl'):
             raise ValueError(tr('Неверный запрос редактора'))
         if action != 'close' and not path.is_file():
+            files = self.problems.inventory
+            if action == 'checkFile' and body.get("saved") and (
+                    "checkDeadline" in body or files and body["path"] in files.files):
+                return inputs_changed()
             from module_slots import missing
             missing(self.dump,body['path'])
         document = self.external_root / path.relative_to(self.dump.root) if self.external_root else path
@@ -596,7 +629,7 @@ class Documents:
         if action == 'checkFile' and body.get('saved') and 'checkDeadline' in body:
             return self._check_write(body, uri, path)
         if self.external_root and not background and action in ('close','checkFile'):
-            self._refresh_external()
+            self._refresh_external(path if body.get("saved") else None)
         if (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')) and not self.dump.permission(
                 path.relative_to(self.dump.root))[0]:
             return dict(skipped=True,items=[])
@@ -622,6 +655,8 @@ class Documents:
                     raise ValueError(tr('У модуля ещё нет файла, проверять нечего'))
                 try:
                     return self._check_file(uri, body['path'], path, True, method=body.get("method"))
+                except FileNotFoundError:
+                    return inputs_changed()
                 except (RuntimeError, OSError):
                     return dict(state='failed')
             text = body['text']
@@ -636,7 +671,7 @@ class Documents:
                     # In push mode an unchanged buffer otherwise reuses the previous report,
                     # even when the called module has a different public interface.
                     self._sync(uri, text, force=not self.pull and body.get('force') is True)
-                if not preview and self.problems.metadata.dirty:
+                if not preview and self.problems.metadata.dirty and self.problems.worker:
                     # Keep edits made while the analyzer indexes XML, but discard its interim report.
                     self.problems.restore.add(body["path"])
                     return reloading()

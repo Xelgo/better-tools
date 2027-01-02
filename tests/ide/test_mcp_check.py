@@ -700,7 +700,9 @@ class McpCheck(unittest.TestCase):
         self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "ОШИБКА")
         # A saved change of another module reaches the copy too.
         check_forms.write(reports, form, "Чисто")
-        self.check(projectName="Продажи 1.2", modulePath=module)
+        with patch.object(bsl_service, "_candidates", wraps=bsl_service._candidates) as walks:
+            self.check(projectName="Продажи 1.2", modulePath=module)
+            walks.assert_not_called()
         self.assertEqual((root / "external" / form).read_text("utf-8-sig"), "Чисто")
         own = reports / "Продажи 1.2/bsl-analyzer.toml"
         own.write_text("")
