@@ -140,6 +140,9 @@ class Launch:
             self.finish("error", job.get("platformDetails") or job.get("message") or changed())
         elif job["debugReason"] and not self.skip_update:
             self.finish("updateRequired", job["debugReason"], "update_database")
+        elif job["debugReason"]:
+            # The base runs older code: the agent must know that the lines may differ.
+            self.result = dict(self.result, updateSkipped=job["debugReason"])
 
     def submit(self, body):
         """Only the initiating window continues the check. Revalidate under the normal writer and workspace locks."""
