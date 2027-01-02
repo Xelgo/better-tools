@@ -152,9 +152,10 @@ def archive_hashes(record, paths):
     return hashes
 
 
-def shared_cache(version):
+def shared_cache(version, pair=None):
     home = profile()
-    if not home.is_dir() or not (pair := archives()) or not shutil.disk_usage(home).free:
+    pair = pair or archives()
+    if not home.is_dir() or not pair or not shutil.disk_usage(home).free:
         return None, None
     folder = pair[0].parent
     platform = folder.parent.name if folder.name.lower() == "bin" else folder.name

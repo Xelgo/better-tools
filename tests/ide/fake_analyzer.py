@@ -105,7 +105,11 @@ while True:
     if method == "initialize":
         if enabled("crash"):
             break
-        log(method=method, root=params["rootUri"], help=os.environ.get("BSL_PLATFORM_HELP_CACHE_DIR"))
+        corpus = os.environ.get("BSL_PLATFORM_HELP_CORPUS")
+        log(method=method, root=params["rootUri"], help=os.environ.get("BSL_PLATFORM_HELP_CACHE_DIR"), corpus=corpus)
+        if corpus and enabled("reject"):
+            send(id=message["id"], error=dict(code=-32603, message="Unsupported help package"))
+            continue
         if enabled("extract"):
             scratch = Path(os.environ["BSL_PLATFORM_HELP_CACHE_DIR"]) / f"work/.hbk-extract-{os.getpid()}-0-1"
             target = scratch / "shlang"
@@ -116,7 +120,7 @@ while True:
                     with (target / "help").open("ab") as output:
                         output.write(b"x")
                 time.sleep(0.02)
-        if enabled("package"):
+        if enabled("package") and not corpus:
             slot = Path(os.environ["BSL_PLATFORM_HELP_CACHE_DIR"]) / "auto"
             platform = Path(os.environ["BSL_PLATFORM_PATH"])
             source = {name + "_sha256": sha256((platform / f"{name}_ru.hbk").read_bytes()).hexdigest()

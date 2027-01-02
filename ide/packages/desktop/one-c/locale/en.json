@@ -41,6 +41,7 @@
   "BSL Analyzer · Установка {VERSION}": "BSL Analyzer · Installing {VERSION}",
   "BSL Analyzer завершился с кодом {code}.": "BSL Analyzer exited with code {code}.",
   "BSL Analyzer закрыл канал связи.": "BSL Analyzer closed the connection.",
+  "BSL Analyzer запустится без дополнений к справке 1С.": "BSL Analyzer will start without additions to 1C help.",
   "BSL Analyzer не установлен. Доступны локальные подсказки.": "BSL Analyzer not installed. Local suggestions available.",
   "BSL Analyzer установлен и проверен": "BSL Analyzer installed and verified",
   "Configuration.xml не читается, объект не проверен.": "Cannot read Configuration.xml. The object was not checked.",

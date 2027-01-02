@@ -18,6 +18,8 @@
 
 Better Tools подключает локальный анализатор через адаптер Electron или протокол LSP. Адаптер собирается из `bsl-electron` и исходников указанной версии. Анализатор устанавливается отдельно.
 
+Таблица `ide/packages/desktop/one-c/bsl_members.json` содержит только имена типов, методов и свойств. Списки взяты из `type_member_surface_attestations[].members` в [platform_overlays.json](https://github.com/itrous/bsl-analyzer/blob/4e595548285746e10c2fe4386ada5ac434d80a34/crates/bsl-platform/data/platform_overlays.json) (MIT), пары русских и английских имён — из [platform_facts.json](https://github.com/itrous/bsl-analyzer/blob/4e595548285746e10c2fe4386ada5ac434d80a34/crates/bsl-platform/data/platform_facts.json). Авторы относят эти имена к [фактам об интерфейсе платформы](https://github.com/itrous/bsl-analyzer/blob/4e595548285746e10c2fe4386ada5ac434d80a34/crates/bsl-platform/data/PROVENANCE.md). Три имени формы, которые добавляет сам анализатор, перечислены в `bsl_members.py`. Лицензия MIT не распространяется на справку 1С. Она остаётся на компьютере пользователя.
+
 [Текст лицензии](BSL-Analyzer/LICENSE-MIT) · [Уведомления авторов](BSL-Analyzer/NOTICE) · [Сведения о лицензировании этой версии](https://github.com/itrous/bsl-analyzer/blob/4e595548285746e10c2fe4386ada5ac434d80a34/LICENSING.md)
 
 ## ibcmd-rs

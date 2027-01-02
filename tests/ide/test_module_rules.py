@@ -36,6 +36,18 @@ def query(text, *lines):
 
 
 class CompileErrors(unittest.TestCase):
+    def test_loop_header_replaced_in_extension(self):
+        for opening, closing in (("Удаление", "КонецУдаления"), ("Вставка", "КонецВставки"),
+                                 ("Delete", "EndDelete"), ("INSERT", "EndInsert")):
+            with self.subTest(opening):
+                text = method("Прервать;", "#" + opening, "Пока Условие Цикл", "#" + closing,
+                              "Продолжить;", "А = 1", "Б = 2;") + "\n" + method("// #Вставка", "Прервать;")
+                items = [dict(code="MisplacedLoopControl", severity=2, range=dict(end=dict(line=i, character=8)))
+                         for i in (1, 5, 11)]
+                items.append(dict(code="SemicolonPresence", severity=3, range=dict(end=dict(line=6, character=5))))
+                module_rules.compile_errors(text, items)
+                self.assertEqual([d["severity"] for d in items], [2, 2, 1, 1])
+
     def test_only_unconditional_statements(self):
         text = ("#Region Code\n#Если Клиент Тогда\nА = 1\nБ = 2;\n#Else\nBreak;\n#EndIf\n"
                 "#Удаление\nА = 1\nБ = 2;\n#КонецУдаления\nА = 1\nБ = 2;\n#EndRegion")

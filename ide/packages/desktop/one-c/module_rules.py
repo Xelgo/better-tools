@@ -49,6 +49,22 @@ def guarded_lines(text):
             yield line
 
 
+def patched_methods(text, starts):
+    # An extension can replace the loop header and leave the break outside the patch.
+    patches = [m.start() for m in re.finditer(r"(?<![^\r\n])[ \t]*#[ \t]*(?:удаление|вставка|delete|insert)\b", text, re.I)]
+    if not patches:
+        return set()
+    try:
+        methods = Module(text).methods
+    except ValueError:
+        return range(len(starts))  # Broken method boundaries.
+    lines = set()
+    for method in methods:
+        if bisect_left(patches, method.start) < bisect_left(patches, method.end):
+            lines.update(range(bisect_right(starts, method.start) - 1, bisect_right(starts, method.end)))
+    return lines
+
+
 def compile_errors(text, items):
     """Raise only definite errors before applying the user's severity overrides."""
     candidates = [d for d in items if (d.get("code"), d.get("severity")) in
@@ -59,6 +75,8 @@ def compile_errors(text, items):
     text = re.sub(r"[\U00010000-\U0010ffff]", "  ", text)
     starts = [0, *(match.end() for match in EOL.finditer(text))]
     guarded = set(guarded_lines(text)) if "#" in text else set()
+    patched = patched_methods(text, starts) if "#" in text and any(
+        d["code"] == "MisplacedLoopControl" for d in candidates) else ()
     for item in candidates:
         end = item["range"].get("end")
         if not end or not 0 <= end["line"] < len(starts) or end["line"] in guarded:
@@ -69,6 +87,8 @@ def compile_errors(text, items):
             following = next((m[0] for m in TOKEN.finditer(text, offset) if not m[0].startswith("//")), "")
             if not following.isidentifier() or following.casefold() in NON_STATEMENTS:
                 continue
+        elif end["line"] in patched:
+            continue
         item["severity"] = 1
 
 

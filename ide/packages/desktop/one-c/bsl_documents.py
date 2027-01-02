@@ -16,6 +16,44 @@ class StaleCheck(TimeoutError):
     """An obsolete pull request needs the same LSP cancellation as an expired one."""
 
 
+MANAGERS = {
+    "Catalogs": "СправочникМенеджер", "Enums": "ПеречислениеМенеджер",
+    "ChartsOfAccounts": "ПланСчетовМенеджер", "ChartsOfCharacteristicTypes": "ПланВидовХарактеристикМенеджер",
+    "ChartsOfCalculationTypes": "ПланВидовРасчетаМенеджер", "AccumulationRegisters": "РегистрНакопленияМенеджер",
+    "AccountingRegisters": "РегистрБухгалтерииМенеджер",
+}
+
+
+def unchecked_names(server, rel):
+    form = rel.endswith("/Ext/Form/Module.bsl")
+    obj = rel.endswith("/Ext/ObjectModule.bsl")
+    if server.dump.external and (form or obj) and server.base_dump is None:
+        return True
+    if not server.platform or server.platform["source"] != "installed":
+        return False
+    if form:
+        owner = "ClientApplicationForm"
+    elif obj and server.dump.external:
+        if not server.corpus:
+            return True
+        if not server.corpus.incomplete & {"ExternalDataProcessor", "ExternalReport"}:
+            return False
+        from metadata import external_object
+        try:
+            owner = external_object(server.dump.path(server.dump.external)).tag
+        except (ValueError, OSError):
+            return True
+    elif obj:
+        owner = {"DataProcessors": "ОбработкаОбъект", "Reports": "ОтчетОбъект"}.get(rel.split("/")[0])
+    elif rel.endswith("/Ext/ManagerModule.bsl"):
+        owner = MANAGERS.get(rel.split("/")[0])
+    elif rel.endswith("/Ext/ValueManagerModule.bsl"):
+        owner = "КонстантаМенеджерЗначения"
+    else:
+        return False
+    return bool(owner and (not server.corpus or owner in server.corpus.incomplete))
+
+
 def method_range(text, name):
     from module_methods import Module, line_number
     if not isinstance(name, str) or not name.strip():
@@ -300,7 +338,7 @@ class Documents:
                         mark_new(old, normalized, previous, result["items"], before.get("lineMap"))
                     saved_check.remaining()
             if saved:
-                if rel.endswith("/Ext/Form/Module.bsl") or self.dump.external and rel.endswith("/Ext/ObjectModule.bsl"):
+                if unchecked_names(self, rel):
                     result["nameCheckWarning"] = tr("Анализатор может пропустить неизвестные имена и вызовы в этом модуле.")
                 result["textHash"] = sha256(normalized.encode()).hexdigest()
                 result["lineCount"] = normalized.count("\n") + 1
