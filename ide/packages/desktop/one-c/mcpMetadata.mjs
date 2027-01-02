@@ -3,6 +3,7 @@ import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 import { metadataOrderRevision } from "./mcpMetadataOrder.mjs";
 import { borrowReferenceHint, canBorrow } from "./mcpModules.mjs";
+import { finalHints, mainDcs, schemaHint, schemaTemplate, validateSchemas } from "./mcpReportDcs.mjs";
 
 // Only an extension has own and borrowed objects. The answers about a configuration stay without the field.
 const origin = (project, node) =>
@@ -215,6 +216,7 @@ function selectedChoices(op, index, schema) {
 
 async function prepareBatch(operations, project) {
   const named = await fullNames(operations, project);
+  await validateSchemas(named, project, prefixed);
   const schema = !project.external && named.some((op) => op.properties?.length)
     ? await project.api("metadata-choices") : {};
   return named.map((op, index) => ({ op, properties: selectedChoices(op, index, schema) }));
@@ -254,12 +256,12 @@ async function executeBatch(batch, project) {
       const resumeToken = randomUUID();
       retain(resumeToken, { scope: batch.scope, batch });
       return {
-        state: "error", failure: { step: index + 1, fqn: op.fqn, message }, completed: [...completed], resumeToken,
+        state: "error", failure: { step: index + 1, fqn: op.fqn, message }, completed: finalHints(completed, steps), resumeToken,
         notStarted: index + 1 < steps.length ? { first: index + 2, last: steps.length } : null,
       };
     }
   }
-  return { completed };
+  return { completed: finalHints(completed, steps) };
 }
 
 export async function applyBatch({ operations, resumeToken, requestId }, project) {
@@ -344,6 +346,10 @@ async function change(
   }
   const owner = await resolve(schema, create ? ownerFqn : address, project);
   const borrowed = origin(project, owner.node)?.origin === "borrowed";
+  const dcs = create && schemaTemplate(address, fields);
+  // A batch already checked all references, including those created by earlier steps.
+  if (!remember && (kind === "Report" || kind === "Template"))
+    await validateSchemas([{ action: create ? "create" : "modify", fqn: address, properties: fields, setAsDefault }], project, prefixed);
   if (create && borrowed) {
     const { members } = await project.original(owner).catch((error) => {
       throw Error(`Нельзя добавить ${kind}.${name} в заимствованный объект ${ownerFqn}, оригинал не проверен. ${error.message}`);
@@ -354,7 +360,7 @@ async function change(
     }
   }
   const body = { revision: revision ?? owner.revision, changes: {} };
-  if ((formType || setAsDefault) && (!create || kind !== "Form"))
+  if ((formType || (setAsDefault && !dcs)) && (!create || kind !== "Form"))
     throw Error("Нужна новая форма объекта");
   if (formFields) {
     const supported =
@@ -383,6 +389,8 @@ async function change(
           (await resolve(schema, v, project)).kind !== "Form"))
         throw Error("Укажите FQN управляемой формы этого внешнего объекта.");
       body.structure = { forms: { defaults: { DefaultForm: v === "" ? "" : v.split(".").at(-1) } } };
+    } else if (!create && kind === "Report" && k === mainDcs.toLowerCase()) {
+      body.changes[mainDcs] = v;
     } else if (k === "type") {
       if (!schema.typed.includes(kind)) throw Error("У объекта нет редактируемого типа.");
       if (create) Object.assign(spec, dataType(v));
@@ -432,6 +440,8 @@ async function change(
         fqn: address,
         path: project.local(res.item.path),
         ownerRevision: res.revision,
+        ...(dcs && !setAsDefault && !borrowed && !owner.node.props.some((p) => p.key === mainDcs && p.value)
+          && { hint: schemaHint(address) }),
         uuid: res.item.supportId,
         ...origin(project),
       };

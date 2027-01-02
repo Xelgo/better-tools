@@ -132,6 +132,19 @@ function keepRows(schema, elements, now, wanted, make) {
 const nested = (rows) => rows.map(([depth, text]) => [depth + 1, text]);
 const lone = (value) => (Array.isArray(value) && value.length === 1 ? value[0] : value);
 
+function parameterLines(place, parameter, value, use, typed) {
+  const tag = local("dcscor:item", place)[0],
+    prefix = tag.slice(0, -4);
+  const type = typed ? ` xsi:type="${local("dcsset:SettingsParameterValue", place)[0]}"` : "";
+  return [
+    [0, `<${tag}${type}>`],
+    ...(use ? [] : [[1, `<${prefix}use>false</${prefix}use>`]]),
+    [1, `<${prefix}parameter>${escaped(parameter)}</${prefix}parameter>`],
+    ...nested(valueLines(prefix + "value", value, place)),
+    [0, `</${tag}>`],
+  ];
+}
+
 /** Rows for the core: it writes a row whose "sig" is right with the given source. */
 function parameterEdit(schema, entry, prop, value) {
   const { model, id } = entry,
@@ -180,17 +193,8 @@ function parameterEdit(schema, entry, prop, value) {
       if (next.own !== undefined) {
         const { scope, depth } = el ?? ownerOf(entry).parent,
           place = { scope, depth: depth + 2 };
-        const tag = local("dcscor:item", place)[0],
-          prefix = tag.slice(0, -4);
-        const type = prop === "inputParameters" ? "" : ` xsi:type="${local("dcsset:SettingsParameterValue", place)[0]}"`;
         const xml = join(
-          [
-            [0, `<${tag}${type}>`],
-            ...(use ? [] : [[1, `<${prefix}use>false</${prefix}use>`]]),
-            [1, `<${prefix}parameter>${escaped(parameter)}</${prefix}parameter>`],
-            ...nested(valueLines(prefix + "value", next.own, place)),
-            [0, `</${tag}>`],
-          ],
+          parameterLines(place, parameter, next.own, use, prop !== "inputParameters"),
           "\t".repeat(depth + 1),
           schema.root.source.eol,
         );
@@ -201,6 +205,46 @@ function parameterEdit(schema, entry, prop, value) {
     else rows[index] = { ...rows[index], ...next };
   }
   return core().schemaEdit(model, { op: "parameters", id: holder(id, prop), list: prop, rows: rows.map(({ source }) => source) });
+}
+
+// The page edits existing data parameter rows. Only the insertion is missing:
+// reuse the typed row above, then edit its properties with the page's ordinary setters.
+export function addDataParameter(schema, entry, given) {
+  const { parameter, value, use = true, userSetting } = only(given, ["parameter", "value", "use", "userSetting"], "param");
+  const { el, parent, node } = ownerOf(entry);
+  if (node !== "root") throw Error("Параметры данных задаются в корне варианта, например variant:0/s|dataParameters.");
+  if (typeof parameter !== "string" || !parameter || entry.model.parameters.filter((p) => p.name === parameter).length !== 1)
+    throw Error("Укажите parameter из параметров схемы: " + (entry.model.parameters.map((p) => p.name).join(", ") || "нет параметров") + ".");
+  if (value === undefined || typeof use !== "boolean") throw Error("Передайте value и при необходимости use (true или false).");
+  const items = childrenOf(el, "item");
+  if (items.some((item) => child(item, "parameter")?.textContent.trim().toLowerCase() === parameter.toLowerCase()))
+    throw Error("Параметр уже есть в варианте. Измените его по id из read_dcs.");
+  const target = el ?? parent;
+  if (childrenOf(parent, "dataParameters").length > 1) throw Error("В варианте несколько списков dataParameters.");
+  const { pos, eol } = schema.root.source;
+  const rec = pos.rec(target);
+  const indent = indentAt(schema.source, rec.start);
+  const rows = parameterLines(target, parameter, null, use, true);
+  const tag = local("dcsset:dataParameters", target)[0];
+  const lines = el ? rows : [[0, `<${tag}>`], ...nested(rows), [0, `</${tag}>`]];
+  // Settings order: userFields, selection, filter, dataParameters, order, ...
+  const previous = el ? items.at(-1) : parent.children.findLast((c) => ["userFields", "selection", "filter"].includes(c.localName));
+  const at = previous ? pos.rec(previous).close : rec.contentStart;
+  const text = eol + indent + "\t" + join(lines, indent + "\t", eol);
+  const edit = rec.selfClosing
+    ? { start: rec.close - 2, end: rec.close, text: ">" + text + eol + indent + `</${target.tagName}>` }
+    : { start: at, end: at, text };
+  let after = step(schema, edit);
+  const id = entry.id + ":" + items.length;
+  const added = find(after, id);
+  const row = ownerOf(added).el;
+  if (added.item.path !== parameter || row.parent.localName !== "dataParameters") throw besides("dataParameters");
+  for (const { at, lost, got, moved } of compare(rootOf(schema), rootOf(after)))
+    if (lost.length || moved || got.some((c) => c !== row && c !== row.parent)) throw besides(at.localName);
+  confirm(added, "use", use);
+  after = set(after, id, "value", value).schema;
+  if (userSetting !== undefined) after = set(after, id, "userSetting", userSetting).schema;
+  return { schema: after, id };
 }
 
 /** The edit for a property of a link. The list of parameters goes away with its parameter. */
@@ -279,7 +323,8 @@ function setter(schema, entry, prop, value) {
       }
       const name = kind === "param" ? null : child(el, "parameter")?.textContent;
       const parameter =
-        name === null ? entry : [...schema.entries.values()].find((e) => ownerOf(e)?.kind === "param" && e.item.name === name);
+        name === null ? entry : [...schema.entries.values()].find((e) =>
+          e.model === model && ownerOf(e)?.kind === "param" && e.item.name === name);
       const typeEl = parameter && child(ownerOf(parameter).el, "valueType"),
         { eol } = schema.root.source;
       const indent = el.children[0] ? indentAt(schema.source, schema.root.source.pos.rec(el.children[0]).start) : "";

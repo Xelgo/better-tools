@@ -337,6 +337,19 @@ export function addExamples(entry) {
   if (owner?.kind === "set")
     return [{ op: "add", what: "field", id: entry.id, value: { dataPath: "Номенклатура", field: "Номенклатура" } }];
   const examples = [];
+  const list = entry.list ? entry.id : entry.id + "|dataParameters";
+  const data = entry.model.source.owners[list];
+  if (data?.tag === "dataParameters" && data.node === "root") {
+    const available = entry.model.parameters.find((p) =>
+      !childrenOf(data.el, "item").some((item) => child(item, "parameter")?.textContent === p.name));
+    if (available) {
+      const value = valueOf({ model: entry.model, id: available.id, item: available }, "value");
+      examples.push({ op: "add", what: "param", id: list, value: {
+        parameter: available.name, value: incomplete(value) || ![value].flat().length ? null : value,
+        use: true, userSetting: { include: true, viewMode: "QuickAccess" },
+      } });
+    }
+  }
   for (const [what, value] of Object.entries(listExamples)) {
     const id = entry.list ? entry.id : entry.id + "|" + what;
     const target = entry.model.source.owners[id];
@@ -379,6 +392,11 @@ export async function readDcs(api, { projectName, fqn, id, prop, offset = 0, lim
 }
 
 function readable(entry, prop) {
+  if (prop === "dataParameters") {
+    const example = addExamples(entry).find((op) => op.what === "param");
+    throw Error("Для добавления параметра в вариант используйте add param с id списка variant:0/s|dataParameters. " +
+      (example ? JSON.stringify(example) : "Существующую строку меняйте по id из read_dcs через set value, use или userSetting."));
+  }
   const value = PROPS.includes(prop) ? valueOf(entry, prop) : undefined;
   // A data set can lack the element, but still take a query.
   if (value === undefined && prop === "query" && entry.item.kind === "DataSetQuery") return "";

@@ -7,7 +7,9 @@ from xml.sax.saxutils import escape
 import choice_forms
 from designer_xml import ext_xml, namespaces
 from properties import _spans
-from metadata import EXTERNAL_FORMATS, xml
+from metadata import EXTERNAL_FORMATS, existing_name, xml
+from metadata_defaults import initial_values
+from external_report_dcs import PROPERTY as MAIN_DCS
 
 PURPOSES = {
     **{
@@ -424,12 +426,63 @@ def place_fields(raw, owner, names):
 
 
 def set_default(raw, spec, ancestors=()):
-    owner = xml(raw)[0]
+    root = xml(raw)
+    owner = root[0]
+    if spec["kind"] == "Template" and spec.get("templateType") == "DataCompositionSchema":
+        # The descriptor and its registration are published together by creation.create.
+        return _write_schema(raw, owner, f"{reference(owner, ancestors)}.Template.{spec['name']}", root.get("version"))
     prop = slot(owner.tag, purpose_for(spec, owner))
     if not prop or spec["kind"] != "Form":
         raise ValueError(tr("У назначения нет основной формы"))
     value = f"{reference(owner, ancestors)}.Form.{spec['name']}"
     return _write_default(raw, owner, prop, value)
+
+
+def patch_report_schema(dump, raw, value):
+    from creation import owner_chain
+
+    root = xml(raw)
+    if not dump or dump.external or root.tag != "MetaDataObject" or len(root) != 1 or root[0].tag != "Report":
+        raise ValueError(tr("Выберите отчёт конфигурации или расширения"))
+    owner = root[0]
+    name = existing_name(owner.findtext("Properties/Name"))
+    owner_chain(dump, f"Reports/{name}.xml")
+    if value:
+        template = value.split(".")[-1]
+        if (value != f"Report.{name}.Template.{template}" or
+                sum(t.text == template for t in owner.findall("ChildObjects/Template")) != 1):
+            raise ValueError(tr("Выберите макет СКД этого отчёта"))
+        rel = f"Reports/{name}/Templates/{existing_name(template)}.xml"
+        path = dump.path(rel)
+        if path != dump.root / rel or not path.is_file():
+            raise ValueError(tr("Не найдено описание макета"))
+        item = xml(path)[0]
+        if (item.tag != "Template" or item.findtext("Properties/Name") != template or
+                item.findtext("Properties/TemplateType") != "DataCompositionSchema"):
+            raise ValueError(tr("Выберите макет СКД этого отчёта"))
+    return _write_schema(raw, owner, value, root.get("version"))
+
+
+def _write_schema(raw, owner, value, version):
+    from creation import insert
+
+    if owner.tag != "Report":
+        raise ValueError(tr("Выберите отчёт конфигурации или расширения"))
+    fields = owner.find("Properties")
+    if fields.findtext("ObjectBelonging") == "Adopted":
+        raise ValueError(tr("Нельзя менять основную схему заимствованного отчёта"))
+    current = fields.findall(MAIN_DCS)
+    if current:
+        if len(current) != 1 or len(current[0]) or current[0].attrib:
+            raise ValueError(tr("Сложное содержимое свойства доступно только для просмотра"))
+        return _write_default(raw, owner, MAIN_DCS, value)
+    if not value:
+        return raw
+    order = list(initial_values("Report", fields.findtext("Name"), None, version, False))
+    later = order[order.index(MAIN_DCS) + 1:]
+    before = next((i for i, field in enumerate(fields) if field.tag in later), None)
+    ref = "0.0." + str(list(owner).index(fields))
+    return insert(raw, ref, f"<{MAIN_DCS}>{escape(value)}</{MAIN_DCS}>", before, container="Properties")
 
 
 def _write_default(raw, owner, prop, value):

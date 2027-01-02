@@ -545,6 +545,58 @@ class McpDcs(unittest.TestCase):
         self.assertEqual(self.file.read_bytes().decode("utf-8-sig"), packed(text.replace(old, new)).decode("utf-8-sig"))
         return answer
 
+    def test_data_parameter_example_and_siblings(self):
+        self.serve()
+        root = "variant:0/s"
+        target = root + "|dataParameters"
+        self.refused(r'add param.*"parameter":"Период"', dict(op="set", id=root, prop="dataParameters", value=[]))
+        operation, = self.read(id=target, examples=True)["addExamples"]
+        self.assertEqual((operation["what"], operation["value"]["parameter"]), ("param", "Период"))
+        operation["value"]["value"] = date("2026-12-31")
+        first = self.edit(operation)
+        self.assertEqual(first["ids"], [target + ":0"])
+        original = self.file.read_bytes()
+        ids = re.findall(rb"userSettingID>([0-9a-f-]{36})<", original)
+        self.assertEqual(len(ids), 1)
+        self.assertNotIn(b"viewMode", original)  # QuickAccess is implicit in 1C.
+        self.assertLess(original.index(b"<dcsset:selection>"), original.index(b"<dcsset:dataParameters>"))
+        self.assertLess(original.index(b"</dcsset:dataParameters>"), original.index(b"<dcsset:order>"))
+        self.assertEqual(original[:original.index(b"<dcsset:dataParameters>")].rstrip() +
+                         original[original.index(b"</dcsset:dataParameters>") + len(b"</dcsset:dataParameters>"):], packed(TEXT))
+        next_op = next(op for op in self.read(id=root, examples=True)["addExamples"] if op["what"] == "param")
+        self.assertEqual(next_op["value"]["parameter"], "Интервал")
+        next_op["value"]["value"] = dict(type="v8:StandardPeriod", variant="LastMonth")
+        self.assertEqual(self.edit(next_op)["ids"], [target + ":1"])
+        self.assertEqual([r["path"] for r in self.read(id=target)["items"]], ["Период", "Интервал"])
+        self.assertEqual(self.read(id=target + ":0")["props"]["value"], date("2026-12-31"))
+        self.assertEqual(self.read(id=target + ":1")["props"]["value"], next_op["value"]["value"])
+        both = re.findall(rb"userSettingID>([0-9a-f-]{36})<", self.file.read_bytes())
+        self.assertEqual((both[0], len(set(both))), (ids[0], 2))
+        self.assertEqual(self.read(id="variant:1/s|dataParameters")["items"], [])
+        self.refused("уже есть", operation)
+        update = dict(op="set", id=target + ":0")
+        self.edit(update | dict(prop="use", value=False),
+                  update | dict(prop="value", value=date("2027-01-01")),
+                  update | dict(prop="userSetting", value=dict(viewMode="Normal")))
+        props = self.read(id=target + ":0")["props"]
+        self.assertFalse(props["use"])
+        self.assertEqual(props["value"], date("2027-01-01"))
+        self.assertEqual(props["userSetting"]["viewMode"], "Normal")
+        self.assertEqual(re.findall(rb"userSettingID>([0-9a-f-]{36})<", self.file.read_bytes()), both)
+
+    def test_data_parameter_refusals(self):
+        self.serve()
+        target = "variant:0/s|dataParameters"
+        value = dict(parameter="Период", value=date("2026-12-31"))
+        operation = dict(op="add", what="param", id=target, value=value)
+        self.refused("корне варианта", operation | dict(id="variant:0/s.0|dataParameters"))
+        for reason, change in (("Период", dict(parameter="Чужой")), ("не подходит", dict(value="утром")),
+                               ("use", dict(use="false")), ("viewMode", dict(userSetting=dict(viewMode="Bad"))),
+                               ("userSettingID", dict(userSettingID="any"))):
+            with self.subTest(change=change):
+                self.refused(reason, dict(op="add", what="param", value=dict(name="Новый")),
+                             operation | dict(value=value | change))
+
     def test_add_filter_use(self):
         self.serve()
         node = "variant:0/s|filter"

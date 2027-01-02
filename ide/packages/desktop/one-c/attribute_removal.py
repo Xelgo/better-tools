@@ -10,6 +10,7 @@ import stat
 import threading
 
 from metadata import xml
+from managed_forms import MAIN_DCS, patch_report_schema
 from module_methods import EOL, line_breaks
 from reader_core import core
 from storage import is_removal_name
@@ -44,12 +45,20 @@ def checked_patch(raw, changes, orders, data, mode, removals=(), *, dump=None):
         nodes = inspect_xml(raw, title_languages=languages)["nodes"]
         data.annotate(nodes, mode)
         moved = set(orders) | set(orders.values()) | set(removals)
+        if MAIN_DCS in changes:
+            moved.add(nodes[0]["id"])
         for n in nodes:
             if not n["support"] and (n["id"] in moved or any(p["id"] in changes for p in n["props"])):
                 if nodes[0]["kind"] == "Form":
                     raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки"))
                 raise ValueError(tr("Изменение вложенного объекта запрещено правилами поддержки. Выберите доступный для изменения элемент."))
-    return patch_xml(raw, changes, orders, removals, title_languages=languages)
+    # The report reference is validated against the dump. Insert a missing slot only
+    # after positional property IDs have been consumed.
+    value = changes.get(MAIN_DCS)
+    if value is not None:
+        changes = {key: v for key, v in changes.items() if key != MAIN_DCS}
+    updated = patch_xml(raw, changes, orders, removals, title_languages=languages)
+    return patch_report_schema(dump, updated, value) if value is not None else updated
 
 
 EXCLUDED_FOLDERS = {".git", ".build", ".bettertools", ".metadata", ".better-tools", ".svn", ".hg"}
