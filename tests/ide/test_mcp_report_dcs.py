@@ -190,6 +190,25 @@ class ReportDcs(McpArea):
             template(SCHEMA + "2", action="create"), assign(SCHEMA + "2", action="modify")])
         self.assertEqual(snapshot(self.root), before)
 
+    def test_direct_open_main_query_warning(self):
+        root = self.folder / "Прямое"
+        configuration(root, root.name)
+        with client(root) as direct:
+            for tool in ("edit_dcs", "check_object"):
+                self.assertIn("dcs-autofill", direct.call("get_tool_guide", toolName=tool)["description"])
+            direct.call("create_metadata", fqn=REPORT)
+            direct.call("create_metadata", **template(setAsDefault=True))
+            revision = direct.call("read_dcs", fqn=SCHEMA)["revision"]
+            target = "set:НаборДанных1"
+            saved = direct.call("edit_dcs", fqn=SCHEMA, revision=revision, operations=[
+                dict(op="set", id=target, prop="autoFillFields", value=False),
+                dict(op="add", id=target, what="field", value=dict(dataPath="Значение", field="Значение"))])
+            warning, = saved["warnings"]
+            result = direct.call("check_object", fqn=REPORT)
+            finding, = [f for f in result["findings"] if f["code"] == "dcs-autofill"]
+            self.assertEqual((finding["id"], finding["message"]), (target, warning["message"]))
+            self.assertNotIn("missing-main-dcs", [f["code"] for f in result["findings"]])
+
     def test_direct_open_variant(self):
         root = self.folder / "Прямое"
         configuration(root, root.name)

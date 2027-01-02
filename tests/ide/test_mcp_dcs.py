@@ -26,12 +26,15 @@ from test_incoming_support import OBJ, rules
 REQUEST = """import { readFileSync } from "node:fs";
 const { api } = await import(process.argv[1]);
 const { editDcs, readDcs } = await import(new URL("mcpDcs.mjs", process.argv[1]));
+const { checkObject } = await import(new URL("mcpCheck.mjs", process.argv[1]));
 const answers = [];
 for (const args of JSON.parse(readFileSync(process.argv[4], "utf8"))) {
   const { projectName, fqn, operations } = args;
   try {
     if (operations) args.revision ??= (await readDcs(api, { projectName, fqn })).revision;
-    answers.push(await (operations ? editDcs : readDcs)(api, args));
+    const call = args.check ? checkObject : operations ? editDcs : readDcs;
+    delete args.check;
+    answers.push(await call(api, args));
   } catch (error) {
     answers.push({ error: error.message });
   }
@@ -918,6 +921,68 @@ class McpDcs(unittest.TestCase):
                   dict(op="set", id=node + "|selection", prop="userSetting", value=dict(viewMode="Auto")))
         self.assertEqual(self.file.read_bytes().decode("utf-8-sig").count(auto.strip()), 2)
 
+    def test_autofill_warning_for_explicit_fields(self):
+        self.serve()
+        target = "set:Продажи"
+        flag = dict(op="set", id=target, prop="autoFillFields", value=False)
+        saved = self.edit(flag)
+        self.assertTrue(saved["changed"])
+        self.assertNotIn("queries", saved)
+        self.assertFalse(self.read(id=target)["props"]["autoFillFields"])
+        warning, = saved["warnings"]
+        self.assertEqual((warning["id"], warning["code"]), (target, "dcs-autofill"))
+        for part in ("1С", "Поле не найдено", "autoFillFields=true", "{ВЫБРАТЬ"):
+            self.assertIn(part, warning["message"])
+        self.assertNotIn("warnings", self.edit(dict(op="set", id="calc:0", prop="expression", value="1")))
+        self.assertNotIn("warnings", self.edit(dict(flag, value=True)))
+
+    def test_autofill_query_edits(self):
+        self.serve()
+        target = "set:Все/Часть"
+        flag = dict(op="set", id=target, prop="autoFillFields", value=False)
+        query = dict(op="set", id=target, prop="query")
+        for clause, fake in (
+            ("{выбрать Товар}", 'ВЫБРАТЬ "текст ""{ВЫБРАТЬ Товар}""" КАК Товар'),
+            ("{ // comment\n SeLeCt Товар }", "SELECT 1 AS Товар // {SELECT Товар}"),
+        ):
+            with self.subTest(clause):
+                saved = self.edit(flag, dict(query, value="ВЫБРАТЬ 1 КАК Товар " + clause))
+                self.assertNotIn("warnings", saved)
+                changed = self.edit(dict(query, value=fake))
+                warning, = changed["warnings"]
+                self.assertEqual(warning["id"], target)
+                self.assertEqual(self.read(id=target, prop="query")["text"], fake)
+                self.assertNotIn("warnings", self.edit(dict(flag, value=True)))
+
+    def test_autofill_last_query_of_batch(self):
+        self.serve()
+        target = "set:Продажи"
+        self.edit(dict(op="set", id=target, prop="autoFillFields", value=False))
+        first = "ВЫБРАТЬ 1 КАК А {ВЫБРАТЬ А} ПОМЕСТИТЬ В"
+        last = "ВЫБРАТЬ В.А КАК А ИЗ В КАК В"
+        query = dict(op="set", id=target, prop="query")
+        warning, = self.edit(dict(query, value=first + "; " + last))["warnings"]
+        self.assertEqual(warning["code"], "dcs-autofill")
+        self.assertNotIn("warnings", self.edit(dict(query, value=first + "; " + last + " {ВЫБРАТЬ А};")))
+
+    def test_report_autofill_pagination(self):
+        self.serve()
+        report = dict(check=True, fqn="Report.Продажи")
+        union = "<name>Все</name>"
+        self.file.write_bytes(packed(TEXT.replace(union, union + "<autoFillFields>false</autoFillFields>")))
+        before = self.read(**report)
+        self.assertNotIn("dcs-autofill", [f["code"] for f in before["findings"]])
+        self.edit(dict(op="set", id="set:Продажи", prop="autoFillFields", value=False))
+        last = self.read(**report, offset=before["total"], limit=1)
+        self.assertEqual(last["warnings"], before["warnings"] + 1)
+        self.assertEqual(last["total"], before["total"] + 1)
+        self.assertIsNone(last["nextOffset"])
+        finding, = last["findings"]
+        self.assertEqual((finding["severity"], finding["code"], finding["path"], finding["id"]),
+                         ("warning", "dcs-autofill", FILE, "set:Продажи"))
+        self.edit(dict(op="set", id="set:Продажи", prop="query", value="SELECT 1 AS A {SELECT A}"))
+        self.assertNotIn("dcs-autofill", [f["code"] for f in self.read(**report)["findings"]])
+
     def test_query_from_another_set(self):
         self.serve()
         query = "ВЫБРАТЬ\n(П.Товар КАК Товар ИЗ"
@@ -937,6 +1002,17 @@ class McpDcs(unittest.TestCase):
         self.serve()
         self.assertFalse(self.read()["editable"])
         self.refused("поддержк", dict(op="set", id="calc:0", prop="expression", value="1"))
+
+    def test_external_report_autofill(self):
+        self.serve()
+        external = self.folder / "Внешние"
+        file = self.report(external, "ExternalReport")
+        file.write_bytes(packed(TEXT.replace("<query>", "<autoFillFields>false</autoFillFields><query>", 1)))
+        self.attach("external", external / "Продажи.xml")
+        result = self.read(check=True, projectName="Продажи", fqn="ExternalReport.Продажи")
+        finding, = [f for f in result["findings"] if f["code"] == "dcs-autofill"]
+        self.assertEqual(finding["path"], file.relative_to(external).as_posix())
+        self.assertNotIn("missing-main-dcs", [f["code"] for f in result["findings"]])
 
     def test_other_projects(self):
         self.serve()

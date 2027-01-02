@@ -53,6 +53,12 @@ class McpMethods(McpArea):
                 tools = {t["name"]: t for t in client.request("tools/list", {})["tools"]}
                 for name in (SEARCH, READ):
                     self.assertTrue(tools[name]["annotations"]["readOnlyHint"])
+                code = client.call("search_in_code", query="пример|комментарий", regex=True, wholeWord=True,
+                                   modulePath=COMMON, contextLines=1, skipComments=True, output="matches",
+                                   objects=["CommonModule.Общий"], moduleTypes=["common"], offset=0)
+                self.assertEqual(code["total"], 1)
+                row, = [r for r in code["results"][0]["lines"] if r.get("match")]
+                self.assertEqual((row["line"], row["method"]), (409, "Пример"))
                 hit, = client.call(SEARCH, query="пример")["results"]
                 self.assertEqual((hit["startLine"], hit["endLine"]), (409, 420))
                 batch = client.call(READ, items=[item(hit["name"], revision=hit["revision"])])
@@ -170,6 +176,17 @@ class McpMethods(McpArea):
         self.assertEqual((first["total"], page["total"]), (3, 2))
         self.assertEqual(page["results"][0]["name"], "ПечатьСписка")
 
+    def test_headers_survive_another_query_and_respect_both_limits(self):
+        args = dict(query="Печать", limit=1)
+        for setting, bound, calls in (("PAGE_METHODS", 3, 2), ("PAGE_METHODS", 2, 3), ("PAGE_BYTES", 1, 4)):
+            dump = app.Dump(self.main)
+            with self.subTest(setting=setting, bound=bound), patch.object(app.mcp_methods, setting, bound), \
+                    patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
+                self.assertEqual(app.mcp_methods.search(dump, (), args)["total"], 3)
+                result = app.mcp_methods.search(dump, (), dict(query="печать", exportOnly=True, match="exact"))
+                self.assertEqual(result["total"], 1)
+                self.assertEqual(parse.call_count, calls)
+
     def test_page_filter_and_expiry(self):
         dump = app.Dump(self.main)
         args = dict(query="Печать", limit=1)
@@ -182,6 +199,49 @@ class McpMethods(McpArea):
         with patch("mcp_methods.monotonic", return_value=31), patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
             app.mcp_methods.search(dump, (), dict(args, offset=1))
             self.assertEqual(parse.call_count, 2)
+
+    def test_idle_cleanup_and_global_limits(self):
+        methods = app.mcp_methods
+        write(self.ext, COMMON, method("Печать"))
+        main, ext = app.Dump(self.main), app.Dump(self.ext)
+        args = dict(query="Печать", modulePath=COMMON)
+        cache = methods.HeaderCache()
+        with patch.object(methods, "_headers", cache), patch.object(methods, "Timer") as timer, \
+                patch.object(methods, "monotonic", return_value=0) as now, \
+                patch.object(methods, "PAGE_METHODS", 2):
+            methods.search(main, (), args)
+            now.return_value = 10
+            methods.search(main, (), args)
+            self.assertTrue(cache.get(main))
+            methods.search(ext, (), args)
+            self.assertFalse(cache.get(main))
+            timer.assert_called_once_with(30, cache.expire)
+            timer.return_value.start.assert_called_once()
+            now.return_value = 30
+            timer.call_args.args[1]()
+            self.assertTrue(cache.get(ext))
+            timer.assert_called_with(10, cache.expire)
+            now.return_value = 40
+            timer.call_args.args[1]()
+            self.assertFalse(cache.pages)
+            self.assertIsNone(cache.timer)
+        self.assertLessEqual(methods.PAGE_METHODS, 24_000)
+
+    def test_cache_charges_headers_instead_of_bodies(self):
+        methods = app.mcp_methods
+        write(self.main, COMMON, method("Печать", "    // строка\n" * 1000))
+        write(self.ext, COMMON, method("Печать", "    // другое\n" * 1000))
+        main, ext = app.Dump(self.main), app.Dump(self.ext)
+        args = dict(query="Печать", modulePath=COMMON)
+        cache = methods.HeaderCache()
+        with patch.object(methods, "_headers", cache), patch.object(methods, "Timer"):
+            methods.search(main, (), args)
+            cost, _ = next(iter(cache.get(main).values()))
+            self.assertLess(cost, 4096)
+            with patch.object(methods, "PAGE_BYTES", cost):
+                methods.search(ext, (), args)
+                self.assertFalse(cache.get(main))
+                self.assertTrue(cache.get(ext))
 
     def test_zero_hints(self):
         absent = dict(MAIN, query="Чужое")
@@ -322,6 +382,7 @@ class McpMethods(McpArea):
         self.assertIn(READ, source["description"])
         self.assertIn(SEARCH, structure["description"])
         self.assertIn("unread", search["description"])
+        self.assertIn("десятки секунд", search["description"])
         self.assertIn("get_module_structure", search["description"])
         for guide in (search, read):
             self.assertIn("Пример", guide["description"])

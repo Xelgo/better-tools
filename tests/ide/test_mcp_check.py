@@ -167,6 +167,42 @@ class McpCheck(unittest.TestCase):
         self.write("Чисто")
         self.assertEqual(self.codes(self.check()), [])
 
+    def test_saved_method_and_line_filters(self):
+        self.serve(self.root)
+        text = ("// ОШИБКА\r\n&НаСервере // СОВЕТ\rПроцедура Проверка()\n"
+                "\t// ВНИМАНИЕ СВЕДЕНИЯ\nКонецПроцедуры // ВНИМАНИЕ\n// ОШИБКА")
+        (self.root / self.module).write_bytes(text.encode("utf-8-sig"))
+        self.assertEqual(self.check()["state"], "checked")
+        self.assertEqual(self.draft("// Черновик"), [])
+        method = dict(method="проверка", includeAll=True)
+        full, selected, lines, first, second, errors = self.ask(
+            dict(includeAll=True), method, dict(startLine=2, endLine=5, includeAll=True),
+            dict(method, severity="warning", limit=1), dict(method, severity="warning", limit=1, offset=1),
+            dict(severity="error"))
+        self.assertNotIn("hiddenBySeverity", full)
+        self.assertEqual(self.codes(full), ["ОШИБКА", "СОВЕТ", "ВНИМАНИЕ", "СВЕДЕНИЯ", "ВНИМАНИЕ", "ОШИБКА"])
+        self.assertEqual(selected, lines)
+        self.assertEqual(self.codes(selected), self.codes(full)[1:-1])
+        self.assertEqual(selected["hiddenBySeverity"], dict(error=2, warning=0, info=0, hint=0))
+        self.assertEqual((first["total"], first["hidden"], first["nextOffset"]), (2, 4, 1))
+        self.assertEqual(first["hiddenBySeverity"], dict(error=2, warning=0, info=1, hint=1))
+        self.assertEqual([p["diagnostics"][0]["line"] for p in (first, second)], [4, 5])
+        self.assertIsNone(second["nextOffset"])
+        self.assertEqual([d["line"] for d in errors["diagnostics"]], [1, 6])
+        self.assertLess(len(json.dumps(first)), len(json.dumps(full)) // 2)
+        self.assertIn("не найден", self.check(method="Отсутствует")["error"])
+        self.assertIn("method", self.check(method="Проверка", startLine=2)["error"])
+        self.assertIn("диапазона", self.check(startLine=4, endLine=3)["error"])
+        self.assertEqual(self.codes(self.check(endLine=7, includeAll=True)), self.codes(full))
+        self.assertEqual(self.codes(self.check(ranges=[[1, 2], [6, 7]], includeAll=True)),
+                         ["ОШИБКА", "СОВЕТ", "ОШИБКА"])
+        for args in (dict(startLine=9000), dict(ranges=[[1, 2], [7, 8]])):
+            self.assertIn("конец модуля", self.check(**args)["error"])
+        self.write("Процедура Проверка()\nКонецПроцедуры\n" * 2)
+        self.assertIn("несколько раз", self.check(method="Проверка")["error"])
+        self.write("Процедура Проверка()")
+        self.assertIn("нет окончания", self.check(method="Проверка")["error"])
+
     def test_own_rules(self):
         """The editor and MCP show them next to the report of the analyzer, also if the module is broken."""
         self.serve()
