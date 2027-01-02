@@ -427,6 +427,31 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
         self.assertEqual({p for p in self.root.rglob("*") if ".metadata" not in p.parts}, before)
 
+    def test_semicolon_in_direct_draft_and_saved_module(self):
+        self.serve(self.root)
+        start = 'Вывести("😀")'
+        column = len(start.encode("utf-16-le")) // 2
+        text = start + " // комментарий\r\nДля Номер = 1 По 2 Цикл\r\nКонецЦикла;"
+        self.write(text)
+
+        def report(*args):
+            return dict(items=[dict(code="SemicolonPresence", message=";", severity=3, quickFix=True,
+                                    range=dict(start=dict(line=0, character=column - 1),
+                                               end=dict(line=0, character=column)))])
+
+        with patch.object(bsl_service.LanguageServer, "_collect_diagnostics", side_effect=report):
+            self.assertEqual(self.codes(self.check(severity="error")), ["SemicolonPresence"])
+            draft = dict(action="diagnostic", path=self.module, text=text)
+            item, = self.language.assist(draft)["items"]
+            self.assertEqual((item["severity"], item["quickFix"]), (1, True))
+            for tail in ("", " // конец", "\nИначеЕсли А Тогда", "\nКонецЕсли;", "\nEndProcedure",
+                         "\nExcept", "\nEndDo;", "\n#Если Клиент Тогда\nА();\n#КонецЕсли"):
+                with self.subTest(tail=tail):
+                    item, = self.language.assist(dict(draft, text=start + tail))["items"]
+                    self.assertEqual(item["severity"], 3)
+            with patch.object(self.language, "severity", {"SemicolonPresence": 4}):
+                self.assertEqual(self.language.assist(draft)["items"][0]["severity"], 4)
+
     def start(self, version="", project=0, module=None):
         """Check the module in a new analyzer. Return its folder and the settings written for it, if any."""
         projects = self.ws.state["projects"]

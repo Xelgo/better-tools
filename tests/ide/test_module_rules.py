@@ -35,6 +35,17 @@ def query(text, *lines):
     return names(method(CREATE, f'Запрос.Текст = "{text}";', *lines, RUN))
 
 
+class CompileErrors(unittest.TestCase):
+    def test_only_unconditional_statements(self):
+        text = ("#Region Code\n#Если Клиент Тогда\nА = 1\nБ = 2;\n#Else\nBreak;\n#EndIf\n"
+                "#Удаление\nА = 1\nБ = 2;\n#КонецУдаления\nА = 1\nБ = 2;\n#EndRegion")
+        items = [dict(code="SemicolonPresence", severity=3, range=dict(end=dict(line=line, character=5)))
+                 for line in (2, 8, 11)]
+        items.append(dict(code="MisplacedLoopControl", severity=2, range=dict(end=dict(line=5, character=6))))
+        module_rules.compile_errors(text, items)
+        self.assertEqual([d["severity"] for d in items], [3, 3, 1, 2])
+
+
 class QueryParameterNotSet(unittest.TestCase):
     def cases(self, expected, cases):
         for title, text in cases.items():

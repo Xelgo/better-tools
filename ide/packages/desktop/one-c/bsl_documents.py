@@ -180,8 +180,10 @@ class Documents:
         return (d.get('code'), start['line'], start['character'], end['line'], end['character'])
 
     def _diagnose(self, uri, rel, text, saved_check=None):
+        from module_rules import compile_errors
         severity = self.severity
         result = self._collect_diagnostics(uri, rel, text, saved_check)
+        compile_errors(text, result["items"])
         for item in result["items"]:
             if item.get("code") in severity:
                 item["severity"] = severity[item["code"]]
@@ -296,6 +298,8 @@ class Documents:
                         mark_new(old, normalized, previous, result["items"], before.get("lineMap"))
                     saved_check.remaining()
             if saved:
+                if rel.endswith("/Ext/Form/Module.bsl") or self.dump.external and rel.endswith("/Ext/ObjectModule.bsl"):
+                    result["nameCheckWarning"] = tr("Анализатор может пропустить неизвестные имена и вызовы в этом модуле.")
                 result["textHash"] = sha256(normalized.encode()).hexdigest()
                 result["lineCount"] = normalized.count("\n") + 1
                 result.update(self.json_warnings)

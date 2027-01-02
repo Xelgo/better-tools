@@ -273,6 +273,7 @@ async function checkFile(api, path, project, args, write) {
   return {
     ...file,
     state: "checked",
+    ...(reply.nameCheckWarning && { nameCheckWarning: reply.nameCheckWarning }),
     ...(reply.disabledByIDE && { disabledByIDE: reply.disabledByIDE }),
     ...(reply.jsonSettingsError && { jsonSettingsError: reply.jsonSettingsError }),
     ...(reply.ignoredJsonFields && { ignoredJsonFields: reply.ignoredJsonFields }),

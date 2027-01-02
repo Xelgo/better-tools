@@ -234,6 +234,7 @@
   "Активизировать": "Activate",
   "Активизировать по умолчанию": "Activate by default",
   "Активность": "Active",
+  "Анализатор может пропустить неизвестные имена и вызовы в этом модуле.": "The analyzer may miss undefined names and calls in this module.",
   "Анализатор отключён переменной ONEC_NO_LSP.": "The analyzer is disabled by the ONEC_NO_LSP variable.",
   "Английский": "English",
   "Атрибут или текст не может повторяться": "Attribute or text cannot repeat",
