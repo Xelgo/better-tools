@@ -48,7 +48,8 @@ def validation_output(log, result):
         text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
     except UnicodeError:
         text = raw.decode("cp1251", "replace")
-    return "\n".join(filter(None, (text.strip(), command_output(result).strip())))
+    # GTK prints warnings to stderr even after a successful run. The console matters only without a log.
+    return text.strip() or command_output(result).strip()
 
 
 class DesignerBatch(Execution):

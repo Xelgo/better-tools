@@ -1,6 +1,8 @@
 """A real MCP request and reader, with ibcmd and Designer replaced at the process boundary."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
 from shutil import copytree
 import socket
@@ -144,11 +146,13 @@ class McpValidation(McpArea):
         self.assertEqual(len(self.calls), 4)
 
     def test_zero_exit_requires_known_output(self):
-        self.log = "Ошибок не обнаружено."
-        self.assertEqual(self.validate(checkModules=True)["moduleCheck"], "passed")
+        clean = "Синтаксических ошибок не обнаружено!"
+        for self.output in (b"", b"(1cv8): dbind-WARNING **: AT-SPI"):
+            self.log = clean
+            self.assertEqual(self.validate(checkModules=True)["moduleCheck"], "passed")
         for text in ("База данных заблокирована для конфигурирования", "Ошибка открытия конфигурации",
                      "ОбщийМодуль.А: Модуль не может быть скомпилирован", "No license"):
-            self.log = "Ошибок не обнаружено.\n" + text
+            self.log = clean + "\n" + text
             result = self.validate(checkModules=True)
             self.assertEqual(result["moduleCheck"], "unproven")
             self.assertIn(text, result["moduleCheckMessage"])
@@ -357,6 +361,14 @@ class DesignerStop(TestCase):
             script = "import sys; print('out'); print('err', file=sys.stderr); sys.exit(101)"
             result = run_batch([sys.executable, "-c", script], tree_output=Path(tmp), timeout=5)
             self.assertEqual((result.returncode, result.stdout.strip(), result.stderr.strip()), (101, b"out", b"err"))
+
+    def test_python_without_waitid(self):
+        missing = patch.object(os, "waitid") if hasattr(os, "waitid") else nullcontext()
+        with TemporaryDirectory() as tmp, missing:
+            if hasattr(os, "waitid"):
+                del os.waitid
+            result = run_batch([sys.executable, "-c", "import sys; sys.exit(3)"], tree_output=Path(tmp), timeout=5)
+            self.assertEqual(result.returncode, 3)
 
     def test_stop_and_timeout_close_descendant_stdout(self):
         with TemporaryDirectory() as tmp, socket.socket() as server, ThreadPoolExecutor(1) as pool:

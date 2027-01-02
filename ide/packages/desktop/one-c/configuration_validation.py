@@ -20,7 +20,8 @@ import standalone
 MODULE_TIMEOUT = 600
 LOCATION = re.compile(r"\{([^{}\r\n]+?)\((\d{1,9})(?:,\s*\d+)?\)\}\s*:[ \t]*([^\r\n]*)")
 MODE = re.compile(r"\(Проверка:[^\r\n]*\)\s*$")
-SUCCESS = {"Ошибок не обнаружено", "Ошибок не обнаружено."}
+# The whole log of a clean /CheckModules. Another text is never read as success.
+SUCCESS = {"Синтаксических ошибок не обнаружено!"}
 
 
 def skipped(reason):

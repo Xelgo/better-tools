@@ -209,7 +209,8 @@ class BatchTree:
         with self.lock:
             if self.closed.is_set():
                 raise OperationStopped
-            if os.name == "nt":
+            # Python has no os.waitid on macOS before 3.13. The group is killed right after this poll.
+            if os.name == "nt" or not hasattr(os, "waitid"):
                 return self.child.poll() is not None
             # Keep the group leader unreaped until killpg. Its PID cannot be reused by another launch.
             flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
