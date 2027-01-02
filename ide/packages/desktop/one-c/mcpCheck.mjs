@@ -139,6 +139,11 @@ export async function checkSaved(api, path, result, action, changedLines, projec
   const ranges = edits?.flatMap((edit) => edit.ranges) ?? [];
   if (action === "add" || action === "replace") ranges.push(result);
   const changesKnown = !!(action || edits || changedLines !== undefined);
+  if (retry?.api === api && !retry.compared && retry.path === path && retry.revision === before?.revision) {
+    // The write before this one has not been checked yet. The line map covers only the last edit. Match the original and final text again.
+    const original = JSON.parse(retry.data).before;
+    if (original) before = { revision: original.revision, text: original.text };
+  }
   try {
     check = await checkFile(request, path, project, { modulePath, waitSeconds: 15 },
       { revision, deadline, before, changesKnown, changed: changedRange(ranges, changedLines) });
@@ -149,11 +154,6 @@ export async function checkSaved(api, path, result, action, changedLines, projec
     check = { state: signal.aborted ? "timeout" : "failed", message };
   }
   if (["starting", "busy", "timeout"].includes(check.state)) {
-    if (retry?.api === api && !retry.compared && retry.path === path && retry.revision === before?.revision) {
-      // The line map covers only the last edit. Match the original and final text again.
-      const original = JSON.parse(retry.data).before;
-      if (original) before = { revision: original.revision, text: original.text };
-    }
     clearTimeout(retry?.timer);
     retry = undefined;
     const data = JSON.stringify({ before, changedLines, ranges, changesKnown });

@@ -539,6 +539,15 @@ class OutsideChanges(Browser):
             page.wait_for_function("messages().includes('final')")
             page.evaluate("pendingChecks[0].finish(true)")
             self.assertEqual(page.evaluate("messages()"), ["final"])
+            # Two failures in a row: nobody refreshes the old remarks any more, so they must go.
+            page.evaluate("""() => reloadModule(active, {text:active.savedText.replace("Final", "First"),
+                support:active.support, revision:"again", moduleEvents:active.moduleEvents}, {agent:true})""")
+            page.wait_for_function("pendingChecks.length === 4")
+            page.evaluate("pendingChecks[3].finish(false)")
+            page.wait_for_function("pendingChecks.length === 5")
+            self.assertEqual(page.evaluate("messages()"), ["final"])
+            page.evaluate("pendingChecks[4].finish(false)")
+            page.wait_for_function("messages().length === 0")
 
     def test_one_failed_service_reply_rechecks_unchanged_text(self):
         requests = []
