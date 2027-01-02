@@ -97,8 +97,11 @@ class Launch(debug.Debugger):
         self.bind()
         self.debug()
         self.session1c.client = self.client
+        self.session1c.base = self.ws.state["apps"][0]["base"]
         self.assertIn("debug_read", self.ask("start", owner="a")["error"])
         self.assertIn("error", self.ask("stop", owner="a", operationId=self.session1c.http.uid, confirm=True))
+        with self.assertRaisesRegex(ValueError, "debug_stop"):
+            self.ws.change(dict(op="databaseUpdate", action="start", projectName=self.name, confirm=True))
         self.assertTrue(self.session1c.active())
         self.client.terminate.assert_not_called()
         self.spawn.assert_not_called()
@@ -142,12 +145,57 @@ class Launch(debug.Debugger):
                          ("updateRequired", "update_database", self.check.return_value))
         self.spawn.assert_not_called()
 
+    def test_unsaved_tab_blocks_launch_without_a_dialog(self):
+        self.prepare()
+        debug.open_module(self.window, COMMON)
+        self.window.evaluate("editor.setValue(editor.getValue() + '\\n// draft')")
+        self.window.wait_for_function("active.dirty")
+        self.start()
+        self.assertIn("несохранённые", self.read(waitSeconds=15)["error"])
+        self.assertFalse(self.window.locator("#wsDialog").is_visible())
+        self.check.assert_not_called()
+        self.spawn.assert_not_called()
+
     def test_error_of_1c(self):
         self.prepare()
         self.check.side_effect = ValueError("Ошибка проверки 1С")
         self.start()
         self.assertIn("Ошибка проверки 1С", self.read(waitSeconds=15)["error"])
         self.spawn.assert_not_called()
+
+    def test_revoked_while_checking(self):
+        self.prepare()
+        checking, release = threading.Event(), threading.Event()
+
+        def check(*args):
+            checking.set()
+            self.assertTrue(release.wait(15))
+            return ""
+
+        self.check.side_effect = check
+        self.start()
+        try:
+            self.assertTrue(checking.wait(10))
+            with self.ws.guard:
+                self.assertEqual(self.server.debug_launch.result["state"], "checking")
+            self.assertEqual(self.read()["state"], "checking")
+            with workspace_mcp.settings_db(self.ws.home) as db:
+                db.execute("DELETE FROM mcp_permissions WHERE workspace = ?", (self.server.workspace_key,))
+        finally:
+            release.set()
+        self.assertIn("Разрешить агентам MCP запускать отладку", self.read(waitSeconds=15)["error"])
+        self.spawn.assert_not_called()
+
+    def test_failed_spawn_releases_server_and_redacts_diagnostic(self):
+        self.prepare()
+        self.ws.state["apps"][0]["base"].update(user="Test", protectedPassword="stub")
+        self.spawn.side_effect = ValueError("Ошибка входа · dummy-value")
+        with patch("client_auth.password_bytes", return_value=b"dummy-value"):
+            self.start()
+            result = self.read(waitSeconds=15)
+        self.assertIn("Ошибка входа", result["error"])
+        self.assertNotIn("dummy-value", json.dumps(result))
+        self.assertTrue(self.released.is_set())
 
     def test_window_closed(self):
         self.prepare()

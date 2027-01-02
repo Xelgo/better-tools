@@ -228,8 +228,13 @@ class StarterAreas(contract.Native):
         for writer, reader in (SIDES, reversed(SIDES)):
             root = self.parent / writer
             self.assertTrue(self.call(writer, "create", root, "--designer-password-in-args")["designerPasswordInArgs"])
+            self.query("INSERT INTO mcp_permissions VALUES (?, 'debugStart')", root_key(root))
+            self.assertTrue(self.call(reader, "settings", root)["mcpPermissions"]["debugStart"])
+            self.assertFalse(self.call(reader, "settings", self.parent)["mcpPermissions"]["debugStart"])
             root.rmdir()
-            self.assertFalse(self.call(reader, "create", root)["designerPasswordInArgs"])
+            created = self.call(reader, "create", root)
+            self.assertFalse(created["designerPasswordInArgs"])
+            self.assertFalse(created["mcpPermissions"]["debugStart"])
 
     def test_refused(self):
         other = self.parent / "Другая"

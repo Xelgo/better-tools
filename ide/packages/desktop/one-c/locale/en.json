@@ -1849,6 +1849,7 @@
   "Обновить можно только заимствованную форму": "Only adopted forms can be updated",
   "Обновление": "Update",
   "Обновление доступно только для заимствованной формы": "Only adopted forms can be updated",
+  "Обновление закроет клиент отладки. Завершите свой запуск через debug_stop или попросите пользователя закрыть клиент в IDE.": "Updating will close the debug client. End your launch with debug_stop or ask the user to close the client in the IDE.",
   "Обновление кеша изменённых файлов": "Updating cache for changed files",
   "Обновление предопределённых данных": "Update predefined data",
   "Обновление при изменении данных": "Refresh on data change",
