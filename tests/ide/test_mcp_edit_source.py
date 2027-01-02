@@ -1114,6 +1114,21 @@ class EditModuleSource(McpArea):
         row, = result["diagnostics"]
         self.assertEqual((row["line"], row["code"], row["new"]), (2, "Warning", True))
 
+    def test_checked_write_after_an_unchecked_one(self):
+        original = self.read()["source"]
+        server = self.ws.language(self.ws.resolve(COMMON)[0])
+        server.state, server.diagnostics = "ready", True
+        with patch.object(server, "assist", return_value=dict(state="busy")):
+            self.retry_args(self.change(dict(oldText="Сумма", newText="Цена"), check=True))
+
+        def report(uri, rel, text, check):
+            return dict(items=[remark(2, "Warning")] if "Цена" in text else [])
+
+        with patch.object(server, "_send"), patch.object(server, "_diagnose", side_effect=report) as diagnose:
+            check = self.change(dict(oldText="Расчёт", newText="Итог"), check=True)["check"]
+        self.assertEqual(diagnose.call_args.args[2], original)
+        self.assertEqual([(d["line"], d["code"], d["new"]) for d in check["diagnostics"]], [(2, "Warning", True)])
+
     def test_retry_compares_only_own_saved_revision(self):
         server = self.ws.language(self.ws.resolve(COMMON)[0])
         server.state, server.diagnostics = "ready", True

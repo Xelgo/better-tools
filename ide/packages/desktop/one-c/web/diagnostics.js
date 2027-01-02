@@ -351,8 +351,11 @@ window.bslDiagnostics = (() => {
              !["missing", "cancelled", "unsupported"].includes(reply.state)) {
       // Keep the last report. Force a fresh push even if the editor text has not changed.
       setTimeout(() => { if (current()) void check(entry, true, true); }, 1000);
-    } else if (active?.model === model && state === "ready")
-      status(tr("Не удалось проверить модуль BSL"), true);
+    } else {
+      // Nobody will refresh the old report now, its lines may belong to another text.
+      replace(path);
+      if (active?.model === model && state === "ready") status(tr("Не удалось проверить модуль BSL"), true);
+    }
   }
 
   function attach(tab) {
