@@ -54,7 +54,7 @@
       {"name": "get_project_problems", "title": "Замечания проекта", "en": "Project problems"},
       {"name": "check_module", "title": "Проверить модуль", "en": "Check a module"},
       {"name": "check_object", "title": "Проверить объект", "en": "Check an object"},
-      {"name": "validate_configuration", "title": "Проверить загрузку конфигурации", "en": "Check that the configuration loads"},
+      {"name": "validate_configuration", "title": "Проверить загрузку конфигурации", "en": "Check that the configuration loads", "needs": ["get_configuration_validation"]},
       {"name": "get_configuration_validation", "title": "Результат проверки загрузки", "en": "Result of the loading check"}
     ]},
     {"title": "Формы", "en": "Forms", "tools": [
@@ -87,20 +87,20 @@
       {"name": "set_subsystem_memberships", "title": "Изменить состав подсистем", "en": "Change subsystem membership", "changes": true}
     ]},
     {"title": "База данных", "en": "Database", "permission": "terminateSessions", "tools": [
-      {"name": "import_infobase", "title": "Импортировать файловую базу", "en": "Import a file infobase", "changes": true},
+      {"name": "import_infobase", "title": "Импортировать файловую базу", "en": "Import a file infobase", "changes": true, "needs": ["get_infobase_import"]},
       {"name": "get_infobase_import", "title": "Состояние импорта базы", "en": "State of the infobase import"},
-      {"name": "update_database", "title": "Обновить базу", "en": "Update the database", "changes": true},
-      {"name": "resolve_database_update", "title": "Ответить на вопрос обновления", "en": "Answer a question of the update", "changes": true},
+      {"name": "update_database", "title": "Обновить базу", "en": "Update the database", "changes": true, "needs": ["get_database_update", "resolve_database_update"]},
+      {"name": "resolve_database_update", "title": "Ответить на вопрос обновления", "en": "Answer a question of the update", "changes": true, "needs": ["get_database_update"]},
       {"name": "get_database_update", "title": "Состояние обновления базы", "en": "State of the database update"},
       {"name": "get_database_difference", "title": "Различия базы и исходников", "en": "Differences of the database"},
-      {"name": "dump_configuration", "title": "Выгрузить CF или CFE", "en": "Dump CF or CFE", "changes": true},
+      {"name": "dump_configuration", "title": "Выгрузить CF или CFE", "en": "Dump CF or CFE", "changes": true, "needs": ["get_configuration_dump"]},
       {"name": "get_configuration_dump", "title": "Состояние выгрузки CF или CFE", "en": "State of the CF or CFE dump"}
     ]},
     {"title": "Отладка", "en": "Debugging", "permission": "debugStart", "tools": [
-      {"name": "debug_start", "title": "Запустить отладку", "en": "Start debugging", "changes": true},
+      {"name": "debug_start", "title": "Запустить отладку", "en": "Start debugging", "changes": true, "needs": ["debug_read", "debug_stop"]},
       {"name": "debug_stop", "title": "Остановить свою отладку", "en": "Stop own debugging", "changes": true},
-      {"name": "debug_read", "title": "Читать состояние и значения", "en": "Read the state and values"},
-      {"name": "debug_control", "title": "Продолжить или сделать шаг", "en": "Continue or step", "changes": true},
+      {"name": "debug_read", "title": "Читать состояние, вычислять выражения", "en": "Read the state, evaluate expressions", "changes": true},
+      {"name": "debug_control", "title": "Продолжить или сделать шаг", "en": "Continue or step", "changes": true, "needs": ["debug_read"]},
       {"name": "debug_breakpoints", "title": "Точки останова", "en": "Breakpoints", "changes": true}
     ]}
   ]

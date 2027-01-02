@@ -132,6 +132,7 @@ class BaseSessions(McpArea):
         job = self.start()
         self.assertEqual(job["sessions"], dict(rows=[ROW], canTerminate=True, allowed=False, scope="base"))
         self.assertIn(SETTING, job["next"])
+        self.assertIn('в разделе инструментов "База данных"', job["next"])
         self.assertIn(SETTING, self.resolve("terminate")["error"])
         self.grant()
         ready = self.status()

@@ -14,6 +14,9 @@ TOOLS = dict(sections=[
         dict(name="write_module_source", title="Записать модуль", en="Write a module", changes=True)]),
     dict(title="Отладка", en="Debugging", permission="debugStart",
          tools=[dict(name="debug_read", title="Читать состояние", en="Read the state")]),
+    dict(title="База данных", en="Database", tools=[
+        dict(name="update_database", title="Обновить базу", en="Update", changes=True, needs=["get_database_update"]),
+        dict(name="get_database_update", title="Состояние обновления", en="State of the update")]),
 ])
 AREAS = [dict(path=f"/home/user/areas/{name}", name=name, pinned=n == 0, lastUsed=NOW - n * 10 ** 9, ideVersion=version)
          for n, (name, version) in enumerate((("Торговля", ""), ("Зарплата и кадры", "1.0.9"), ("Бухгалтерия", "1.0.8"),
@@ -225,6 +228,7 @@ class Look(starter.Window):
         write = self.page.get_by_role("checkbox", name="Записать модуль")
         debug = self.page.get_by_label("Разрешить агентам MCP запускать отладку")
         mixed = lambda: all_modules.evaluate("e => e.indeterminate")
+        expect(self.page.locator("#mcpToolsHint")).to_contain_text("скопируйте JSON для MCP заново")
         # Sections are folded.
         expect(read).to_be_hidden()
         expect(debug).to_be_hidden()
@@ -244,7 +248,7 @@ class Look(starter.Window):
         expect(write).not_to_be_checked()
         write.press("Space")
         self.assertTrue(mixed())
-        # The permission lives in its section. Without the section of the database the other one stays outside.
+        # The permission lives in its section. The other one stays outside: no section here holds it.
         self.section("Отладка").locator("summary").click()
         expect(self.section("Отладка").get_by_label("Разрешить агентам MCP запускать отладку")).to_be_visible()
         expect(debug).not_to_be_checked()
@@ -289,6 +293,39 @@ class Look(starter.Window):
         self.page.click("#create")
         self.section("Модули").locator("summary").click()
         expect(write).to_be_checked()
+
+    def test_mcp_tools_needed_by_a_started_operation(self):
+        info = dict(INFO, mcpTools={"1.0.10": TOOLS})
+        self.list(AREAS, info)
+        # Stored as off, and still on while the tool that needs it is on.
+        self.open_settings(mcpDisabledTools=["get_database_update"])
+        # By value: the reason of a needed tool is a part of its name and repeats the title of the other one.
+        start = self.page.locator("#mcpSections input[value=update_database]")
+        state = self.page.locator("#mcpSections input[value=get_database_update]")
+        all_database = self.page.get_by_role("checkbox", name="База данных", exact=True)
+        row = self.section("База данных").locator("label", has=state)
+        self.section("База данных").locator("summary").click()
+        expect(state).to_be_checked()
+        expect(state).to_be_disabled()
+        expect(row).to_contain_text('нужен для "Обновить базу"')
+        expect(all_database).to_be_checked()
+        start.press("Space")
+        expect(state).to_be_enabled()
+        expect(state).not_to_be_checked()
+        expect(row).not_to_contain_text("нужен для")
+        start.press("Space")
+        expect(state).to_be_disabled()
+        # The whole section goes off together.
+        all_database.press("Space")
+        expect(start).not_to_be_checked()
+        expect(state).not_to_be_checked()
+        expect(state).to_be_enabled()
+        # The switches are saved even when the chosen IDE has no list.
+        self.page.select_option("#ideVersion", "1.0.9")
+        expect(self.page.locator("#mcpTools")).to_be_hidden()
+        self.page.click("#save")
+        self.assertEqual(self.page.evaluate("sent[0].data.mcpTools"),
+                         dict(update_database=False, get_database_update=False))
 
     def test_mcp_tools_in_english(self):
         page = (starter.BASE / "starter/index.html").read_text("utf8").replace('lang="ru"', 'lang="en"')

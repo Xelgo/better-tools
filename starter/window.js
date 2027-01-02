@@ -856,26 +856,43 @@ function toolSection(section, permission) {
   const all = checkbox();
   all.setAttribute("aria-label", title(section));
   const count = node("span");
+  const chosen = (name) => switchedTools[name] ?? !off.has(name);
   const boxes = [];
+  const reasons = new Map();
   const rows = section.tools.map((tool) => {
     const box = checkbox();
     box.value = tool.name;
-    box.checked = switchedTools[tool.name] ?? !off.has(tool.name);
     boxes.push(box);
     const label = node("label", box, node("span", title(tool)));
     label.className = "check";
     label.title = tool.name;
     if (tool.changes) label.append(node("small", tr("изменяет")));
+    const reason = Object.assign(node("small"), { hidden: true });
+    reasons.set(box, reason);
+    label.append(reason);
     return label;
   });
   const update = () => {
+    // A tool that is on keeps the tools of its "needs": they are checked and cannot be switched.
+    const needed = new Map();
+    for (const tool of section.tools) if (chosen(tool.name)) {
+      for (const name of tool.needs ?? []) if (!needed.has(name)) needed.set(name, title(tool));
+    }
+    for (const box of boxes) {
+      const by = needed.get(box.value);
+      box.disabled = by !== undefined;
+      box.checked = box.disabled || chosen(box.value);
+      const reason = reasons.get(box);
+      reason.hidden = !box.disabled;
+      reason.textContent = box.disabled ? tr('нужен для "{tool}"', { tool: by }) : "";
+    }
     const on = boxes.filter((box) => box.checked).length;
     all.checked = on === boxes.length;
     all.indeterminate = on > 0 && on < boxes.length;
     count.textContent = on + "/" + boxes.length;
   };
   const turn = (box, on) => {
-    box.checked = switchedTools[box.value] = on;
+    switchedTools[box.value] = on;
   };
   all.onchange = () => {
     for (const box of boxes) turn(box, all.checked);
@@ -997,7 +1014,7 @@ $("form").onsubmit = (event) => {
       debugStart: $("#mcpDebugStart").checked,
       terminateSessions: $("#mcpTerminateSessions").checked,
     },
-    mcpTools: $("#mcpTools").hidden ? {} : switchedTools,
+    mcpTools: switchedTools,
   });
 };
 $("#confirm").onclick = async (event) => {

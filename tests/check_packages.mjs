@@ -181,6 +181,7 @@ function checkIdeFiles(exe) {
   assert.ok(!existsSync(join(reader, "vendor.py")));
   assert.ok(!existsSync(join(reader, "native", win ? "ibcmd-rs.exe" : "ibcmd-rs")));
   assert.ok(existsSync(join(reader, "ibcmd_rs.json")));
+  assert.ok(existsSync(join(reader, "mcp_tools.json")));
   const vs = join(reader, "web/vendor/monaco-editor/min/vs");
   assert.deepEqual(readdirSync(join(vs, "language")).sort(), ["css", "html"]);
   assert.deepEqual(readdirSync(vs).filter(name => name.startsWith("nls.messages.")), ["nls.messages.ru.js"]);

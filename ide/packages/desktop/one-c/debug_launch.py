@@ -25,7 +25,7 @@ def permission(workspace):
     key = root_key(Path(workspace.state["workspacePath"]))
     with settings_db(workspace.home) as db:
         if not allowed(db, key, "debugStart"):
-            raise ValueError(tr('В стартере откройте настройки рабочей области и включите "Разрешить агентам MCP запускать отладку". Затем повторите debug_start.'))
+            raise ValueError(tr('В стартере откройте настройки рабочей области и в разделе инструментов "Отладка" включите "Разрешить агентам MCP запускать отладку". Затем повторите debug_start.'))
 
 
 def no_window():

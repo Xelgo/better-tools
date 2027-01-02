@@ -94,7 +94,9 @@ class Launch(debug.Debugger):
         return session
 
     def test_consent_binding_window_and_busy(self):
-        self.assertIn("Разрешить агентам MCP запускать отладку", self.ask("start", owner="a")["error"])
+        refusal = self.ask("start", owner="a")["error"]
+        self.assertIn("Разрешить агентам MCP запускать отладку", refusal)
+        self.assertIn('в разделе инструментов "Отладка"', refusal)
         self.grant()
         self.assertIn("list_projects", self.ask("start", owner="a")["error"])
         self.bind()
