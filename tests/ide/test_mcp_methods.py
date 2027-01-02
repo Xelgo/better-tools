@@ -1,9 +1,11 @@
 """Saved method declarations and complete bodies through the MCP adapter and IDE reader."""
 import json
+import os
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import test_mcp_modules
 from test_mcp_modules import COMMON, EMPTY, PURPOSE, McpArea, app, descriptor, method, write
 from check_metadata_scenarios import APP, MCP
 
@@ -75,7 +77,10 @@ class McpMethods(McpArea):
         self.assertEqual([(r["modulePath"], r["name"], r["export"]) for r in rows],
                          [(COMMON, "Печать", True), (OTHER, "Печать", False), (COMMON, "ПечатьСписка", True)])
         self.assertEqual((first["nextOffset"], rest["nextOffset"]), (1, None))
-        self.assertEqual(first["results"] + rest["results"], rows)
+        self.assertNotIn("revision", rows[2])
+        self.assertNotIn("directives", rows[0])
+        self.assertNotIn("annotations", rows[0])
+        self.assertEqual(first["results"] + rest["results"], rows[:2] + [dict(rows[2], revision=rows[0]["revision"])])
         self.assertEqual(exact["results"], rows[:2])
         self.assertEqual(public["results"], [rows[0], rows[2]])
         self.assertNotIn("source", rows[0])
@@ -83,10 +88,113 @@ class McpMethods(McpArea):
 
     def test_filter_before_parsing(self):
         write(self.main, ".metadata/Hidden.bsl", method("ПечатьСписка"))
+        write(self.main, OTHER, method("Вызвать", '    ПечатьСписка();\n'))
         with patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
             hit, = self.ask(SEARCH, self.main.name, query="печатьсписка")["results"]
         self.assertEqual(hit["modulePath"], COMMON)
         parse.assert_called_once_with(self.text(self.main))
+
+    def test_split_headers(self):
+        text = ("// Procedure\r&НаСервере\rАсинх Процедура// имя\r// ещё\rПечать(\rА) Экспорт\rКонецПроцедуры\r"
+                "Async Function\nStraße(\nVal X) Export\nEndFunction")
+        (self.main / COMMON).write_bytes(text.encode())
+        one, two = self.call((SEARCH, dict(MAIN, query="печать", modulePath=COMMON)),
+                             (SEARCH, dict(MAIN, query="STRASSE", match="exact")))
+        self.assertEqual([r["name"] for r in one["results"]], ["Печать"])
+        self.assertEqual([r["name"] for r in two["results"]], ["Straße"])
+
+    def test_inaccessible_folder(self):
+        denied = (self.main / COMMON).parent
+        scandir = os.scandir
+
+        def listing(path):
+            if str(path) == str(denied):
+                raise PermissionError("denied")
+            return scandir(path)
+
+        args = dict(MAIN, query="Печать")
+        with patch("os.scandir", listing), patch("bsl_service.core", None):
+            code, methods = self.call(("search_in_code", args), (SEARCH, args))
+        self.assertEqual(code, {"error": "denied"})
+        self.assertEqual(methods, code)
+
+    def test_index_skipped_folder(self):
+        dump = app.Dump(self.main)
+        dump.module_index = Mock()
+        folder = COMMON.rsplit("/", 1)[0] + "/"
+        dump.module_index.search.side_effect = lambda *args: args[-1](0, folder, "", [], "skipped")
+        result = app.mcp_methods.search(dump, (), dict(query="Печать"))
+        self.assertTrue(result["incomplete"])
+        self.assertEqual(result["unread"], [folder])
+        self.assertEqual(result["unreadTotal"], 1)
+        dump.module_index.search.side_effect = lambda *args: args[-1](0, "", "", [], "skipped")
+        with self.assertRaisesRegex(ValueError, "Каталог проекта недоступен"):
+            app.mcp_methods.search(dump, (), dict(query="Печать"))
+
+    def test_stop_during_inventory_and_parse(self):
+        dump = app.Dump(self.main)
+        args = dict(query="Печать")
+        handler = Mock()
+        handler.server.workspace = self.ws
+        with patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
+            handler.gone.side_effect = lambda: parse.called
+            body = dict(args, action="search", path="Configuration.xml")
+            self.assertIsNone(app.mcp_methods.request(handler, body))
+            self.assertEqual(parse.call_count, 1)
+            dump.module_index = Mock()
+            dump.module_index.search.side_effect = lambda *a: a[-1](0, "", "", [], "")
+            with self.assertRaises(ConnectionAbortedError):
+                app.mcp_methods.search(dump, (), args, gone=lambda: True)
+            self.assertEqual(parse.call_count, 1)
+
+    def test_mcp_abort_stops_request(self):
+        script = test_mcp_modules.TOOLS.replace("run(parsed.data, {})",
+                                                "run(parsed.data, {mcpReq: {signal: AbortSignal.abort()}})")
+        with patch.object(test_mcp_modules, "TOOLS", script), patch("mcp_methods.search", return_value={}) as search:
+            result = self.ask(SEARCH, self.main.name, query="Печать")
+        self.assertIn("abort", result["error"].lower())
+        search.assert_not_called()
+
+    def test_page_reuses_only_unchanged_matches(self):
+        args = dict(MAIN, query="Печать", limit=1)
+        with patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
+            first, second = self.call((SEARCH, args), (SEARCH, dict(args, offset=1)))
+            self.assertEqual(parse.call_count, 2)
+            self.assertEqual(second["results"][0]["modulePath"], OTHER)
+            path = self.main / OTHER
+            old = path.stat()
+            path.write_bytes(path.read_bytes().replace("Печать".encode(), "Запуск".encode()))
+            os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+            page, = self.call((SEARCH, dict(args, offset=1)))
+        self.assertEqual((first["total"], page["total"]), (3, 2))
+        self.assertEqual(page["results"][0]["name"], "ПечатьСписка")
+
+    def test_page_filter_and_expiry(self):
+        dump = app.Dump(self.main)
+        args = dict(query="Печать", limit=1)
+        with patch("mcp_methods.monotonic", return_value=0):
+            app.mcp_methods.search(dump, (), args)
+            page = app.mcp_methods.search(dump, (), dict(args, offset=1, exportOnly=True))
+            self.assertEqual(page["total"], 2)
+            self.assertEqual(page["results"][0]["name"], "ПечатьСписка")
+            app.mcp_methods.search(dump, (), args)
+        with patch("mcp_methods.monotonic", return_value=31), patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
+            app.mcp_methods.search(dump, (), dict(args, offset=1))
+            self.assertEqual(parse.call_count, 2)
+
+    def test_zero_hints(self):
+        absent = dict(MAIN, query="Чужое")
+        exact, part, bad = self.call((SEARCH, dict(absent, match="exact")), (SEARCH, absent),
+                                     (SEARCH, dict(absent, modulePath="Catalogs/Нет/Ext/ObjectModule.bsl")))
+        self.assertIn("match=contains", exact["hint"])
+        self.assertNotIn("match=contains", part["hint"])
+        for answer in (exact, part, bad):
+            self.assertEqual(answer["total"], 0)
+            self.assertIn("list_projects", answer["hint"])
+            self.assertIn("find_usages", answer["hint"])
+        self.assertIn("unread", bad["hint"])
+        self.assertIn("list_modules", bad["hint"])
+        self.assertIn("get_module_structure", bad["hint"])
 
     def test_extension_signature_and_exact_lines(self):
         doc = "// Документация\n// Вторая строка"
@@ -212,6 +320,8 @@ class McpMethods(McpArea):
         self.assertTrue(set(names) <= set(status["tools"]))
         self.assertIn(READ, source["description"])
         self.assertIn(SEARCH, structure["description"])
+        self.assertIn("unread", search["description"])
+        self.assertIn("get_module_structure", search["description"])
         for guide in (search, read):
             self.assertIn("Пример", guide["description"])
             self.assertIn("projectName", guide["schema"]["required"])

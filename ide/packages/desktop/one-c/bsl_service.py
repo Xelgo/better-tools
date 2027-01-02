@@ -55,7 +55,7 @@ def analyzer_environment(cache):
     return env
 
 
-def _candidates(root, locked, forms, stream=False, descend=None):
+def _candidates(root, locked, forms, stream=False, descend=None, *, strict=False):
     # The native inventory returns the complete list. The panel needs the first file immediately.
     if core and not stream:
         yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
@@ -84,7 +84,7 @@ def _candidates(root, locked, forms, stream=False, descend=None):
                           or (stream and name.endswith('module.bin'))) and entry.is_file():
                         yield entry.path
         except OSError:
-            if not stream or folder == root:
+            if strict or not stream or folder == root:
                 raise
             yield dict(skipped=True)
 
@@ -149,7 +149,7 @@ def project_files(dump, *, include_form_slots=False, include_locked=False, skip=
             yield rel
 
 
-def _search_files(dump, skip, panel, scope, folder, opened):
+def _search_files(dump, skip, panel, scope, folder, opened, *, strict=False):
     # Narrow the walk without trusting paths from the browser or bypassing directory exclusions.
     root = dump.source_root
     if dump.external and not root.exists() and dump.path(dump.external).is_file():
@@ -164,7 +164,7 @@ def _search_files(dump, skip, panel, scope, folder, opened):
         return prefix.startswith(folder) or folder.startswith(prefix)
 
     restrict = descend if folder or opened is not None else None
-    for candidate in _candidates(root, set(skip), False, bool(panel), restrict):
+    for candidate in _candidates(root, set(skip), False, bool(panel), restrict, strict=strict):
         if isinstance(candidate, dict):
             yield candidate
             continue

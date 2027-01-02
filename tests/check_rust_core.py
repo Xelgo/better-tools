@@ -346,6 +346,26 @@ def module_search(base):
         else:
             raise AssertionError("Cancellation ignored")
     assert run(core, "first", False, 10) == run(None, "first", False, 10)
+    if os.name == "posix" and os.geteuid() != 0:
+        # Exercise both inline expansion and a folder queued as a separate job.
+        tree = base / "Methods"
+        denied = tree / "Hidden"
+        denied.mkdir(parents=True)
+        (denied / "Module.bsl").write_bytes(b"Procedure Target()\nEndProcedure")
+        (tree / "Visible.bsl").write_bytes(b"Procedure Target()\nEndProcedure")
+        project = Dump(tree)
+        mode = denied.stat().st_mode
+        denied.chmod(0)
+        try:
+            for width in (0, 9):
+                for i in range(width):
+                    (tree / str(i)).mkdir()
+                project.module_index = core.ModuleIndex()
+                found = mcp_methods.search(project, (), dict(query="Target"))
+                assert found["incomplete"] and found["unread"] == ["Hidden/"]
+                assert found["total"] == 1 and found["results"][0]["modulePath"] == "Visible.bsl"
+        finally:
+            denied.chmod(mode)
     print("Module search: 120 comparisons and cancellation passed")
 
 

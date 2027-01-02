@@ -32,7 +32,7 @@ async function connect() {
   return new URL(address).origin;
 }
 const origin = await connect();
-export async function api(route, path = "Configuration.xml", body) {
+export async function api(route, path = "Configuration.xml", body, signal) {
   const url = new URL("/api/" + route, origin);
   if (!body) url.searchParams.set("path", path);
   // 大型配置导入、应用和导出可能持续数分钟。直接等待本地服务响应，不跟随重定向。
@@ -41,7 +41,7 @@ export async function api(route, path = "Configuration.xml", body) {
   if (workspaceKey) headers["X-Better-Tools-Workspace"] = workspaceKey;
   if (payload) headers["Content-Length"] = payload.length;
   const response = await new Promise((resolve, reject) => {
-    const req = request(url, { method: body ? "POST" : "GET", headers }, resolve);
+    const req = request(url, { method: body ? "POST" : "GET", headers, signal }, resolve);
     req.on("error", reject);
     req.end(payload);
   });

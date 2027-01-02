@@ -4,9 +4,10 @@ import { findProjectByName, moduleTabs } from "./mcpCheck.mjs";
 
 export function registerMethodTools(tool, api, modulePath, page) {
   const projectName = z.string().min(1);
-  const run = (action) => async ({ projectName, ...args }) => {
+  const run = (action) => async ({ projectName, ...args }, _project, { mcpReq }) => {
     const { prefix, kind } = findProjectByName(await api("module-projects"), projectName);
-    const reply = await api("methods", prefix + "Configuration.xml", { action, ...args });
+    const signal = action === "search" ? mcpReq?.signal : undefined;
+    const reply = await api("methods", prefix + "Configuration.xml", { action, ...args }, signal);
     for (const item of reply.items ?? []) {
       if (item.tabs) item.tabs = moduleTabs(item.tabs);
     }
@@ -15,7 +16,7 @@ export function registerMethodTools(tool, api, modulePath, page) {
 
   tool(
     "search_methods",
-    'Ищет объявления BSL в сохранённых модулях одного проекта без учёта регистра. Сначала точные совпадения, затем по части имени. Для расширения укажите его projectName. Передайте nextOffset как offset, а путь, имя и revision — в read_methods. Пример: {"projectName":"Учёт","query":"Печать","exportOnly":true}.',
+    'Ищет объявления BSL в сохранённых модулях одного проекта без учёта регистра. Точные совпадения идут первыми. Для расширения укажите его projectName. В unread перечислены пропущенные каталоги и модули. Искомый метод может быть там. Проверьте модуль через get_module_structure. Передайте nextOffset как offset. Пример: {"projectName":"Учёт","query":"Печать","exportOnly":true}.',
     {
       projectName,
       query: z.string().trim().min(1),
