@@ -3,7 +3,7 @@
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
-from base_sessions import active_sessions, designer_busy, lock_error, reports_sessions
+from base_sessions import active_sessions, designer_busy, hide_passwords, lock_error, reports_sessions
 from infobase_sync import database_address
 from language import tr
 from process_log import timings
@@ -163,7 +163,7 @@ def status(ws, platform, body):
         result["failure"] = dict(stage=result["summary"]["stage"], message=job["message"])
         result["failure"].update(job.get("loadReferences", {}))
         if job.get("platformDetails"):
-            result["failure"]["details"] = job["platformDetails"]
+            result["failure"]["details"] = hide_passwords(job["platformDetails"])
     if job["state"] == "review":
         result.update(page(platform.review, body))
     if job["state"] in ("question", "error"):
@@ -240,7 +240,8 @@ def database_update(ws, body):
     token = body.get("reviewToken")
     decision = body.get("decision")
     if platform.progress["state"] == "question" and action == "resolve":
-        if decision == "terminate":
+        # Where the window cannot end sessions, the permission would not help: answer_sessions refuses.
+        if decision == "terminate" and platform.progress["sessions"]["decision"] == "terminate":
             if not termination_allowed(ws):
                 raise ValueError(permission_hint())
             check_debug_client(ws, platform.sync_app["base"])

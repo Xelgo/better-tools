@@ -175,7 +175,7 @@ class PlatformSession:
         self.base = base
         self.key = identity(base)
         self.generations = {}
-        self.debug_client_sessions = set()
+        self.debug_client_sessions = {}  # Сеанс отладки и процесс клиента, запущенного IDE.
         self.debug_clients_lock = threading.Lock()
         self.transport = self.process = None
         self.ib_connected = False
@@ -218,25 +218,33 @@ class PlatformSession:
             reader_processes.stop_service(process)
         self.directory.cleanup()
 
-    def remember_debug_client(self, session_id):
+    def remember_debug_client(self, session_id, client=None):
         try:
             uid = str(UUID(session_id))
         except ValueError:
             return
         with self.debug_clients_lock:
             if self.alive():
-                self.debug_client_sessions.add(uid)
+                # Первый владелец: сеанс, замеченный до запуска клиента, ему не принадлежит.
+                self.debug_client_sessions.setdefault(uid, client)
 
-    def terminate_debug_clients(self, activity):
+    def terminate_debug_clients(self, activity, *, finished_only=False):
         from base_sessions import autonomous_session_command
 
         with self.debug_clients_lock:
-            sessions = sorted(self.debug_client_sessions)
+            clients = dict(self.debug_client_sessions)
+        sessions = sorted(clients)
+        if finished_only:
+            # Для агента: только сеанс клиента IDE, процесс которого завершился. Если у процесса
+            # несколько сеансов, неизвестно, какой из них жив: не трогаем ни один.
+            owners = list(clients.values())
+            sessions = [uid for uid in sessions if clients[uid] is not None
+                        and clients[uid].poll() is not None and owners.count(clients[uid]) == 1]
         for uid in sessions:
             # HTTP 客户端退出后 ibsrv 仍可能保留会话，按调试器记录的 ID 清理。
             autonomous_session_command(self, "terminate", "--session=" + uid, activity=activity)
             with self.debug_clients_lock:
-                self.debug_client_sessions.discard(uid)
+                self.debug_client_sessions.pop(uid, None)
 
     @property
     def label(self):

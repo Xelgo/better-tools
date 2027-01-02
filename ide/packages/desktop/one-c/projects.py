@@ -510,13 +510,13 @@ class Workspace:
             session = self.main_connection.connected(held)
         return execution_for(base, session)
 
-    def stop_debug_clients(self, base, activity):
+    def stop_debug_clients(self, base, activity, by_agent=False):
         debug = self.platform.debug_session
-        if debug and database_address(debug.base) == database_address(base):
+        if not by_agent and debug and database_address(debug.base) == database_address(base):
             debug.terminate_for_update(activity)
         execution = current_execution(base)
         if execution.ibsrv:
-            execution.session.terminate_debug_clients(activity)
+            execution.session.terminate_debug_clients(activity, finished_only=by_agent)
 
     @workspace_method
     def build_external(self, key):

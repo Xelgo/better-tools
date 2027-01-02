@@ -199,7 +199,7 @@ class DebugSession:
 
     def remember_client(self, node):
         if self.agent and node.findtext("targetType") in {"ManagedClient", "WebClient"}:
-            self.agent.remember_debug_client(node.findtext("seanceId", ""))
+            self.agent.remember_debug_client(node.findtext("seanceId", ""), self.client)
 
     def discover(self):
         items = self.http.send("getDbgTargets").findall("id")
