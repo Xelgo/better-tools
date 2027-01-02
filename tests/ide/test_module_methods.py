@@ -9,7 +9,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "ide/packages/desktop/one-c")
 )
 from form_commands import handler_source
-from module_methods import Module, edit
+from module_methods import Module, edit, line_breaks
 
 BOM = b"\xef\xbb\xbf"
 # Every tricky construction stands next to the edited methods. Endings are mixed on purpose.
@@ -46,7 +46,7 @@ def change(text, action, name, source=None, **place):
 
 def shown(text, lines):
     """The same line numbers as in read_module_source."""
-    return re.split(r"\r?\n", text)[lines[0] - 1 : lines[1]]
+    return re.split(r"\r\n|\r|\n", text)[lines[0] - 1 : lines[1]]
 
 
 class ModuleMethods(unittest.TestCase):
@@ -62,6 +62,20 @@ class ModuleMethods(unittest.TestCase):
             [r.name for r in module.regions],
             ["ОписаниеПеременных", "ПрограммныйИнтерфейс", "Пустая"],
         )
+
+    def test_lone_cr_ends_a_line(self):
+        # #649: a lone CR counts as a line break, as in find_usages and find_definition.
+        text = (
+            "\r&НаКлиенте\rПроцедура Первая()\r\nКонецПроцедуры\n\r\n"
+            "Процедура Вторая()\rКонецПроцедуры\r\n"
+        )
+        self.assertEqual(line_breaks(text), 7)
+        for cut in range(len(text) + 1):
+            self.assertEqual(line_breaks(text, 0, cut) + line_breaks(text, cut), 7)
+        source = "Процедура Вторая()\r\n\tВозврат;\r\nКонецПроцедуры"
+        result, lines = change(text, "replace", "Вторая", source)
+        self.assertEqual(lines, (6, 8))
+        self.assertEqual(shown(result, lines), source.split("\r\n"))
 
     def test_replace_keeps_other_bytes(self):
         new = '&НаКлиенте\n&После("Первый")\nПроцедура Расш_Первый()\n\tА = 1;\nКонецПроцедуры'

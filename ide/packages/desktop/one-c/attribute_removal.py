@@ -10,6 +10,7 @@ import stat
 import threading
 
 from metadata import xml
+from module_methods import EOL, line_breaks
 from reader_core import core
 from storage import is_removal_name
 import form_titles
@@ -155,11 +156,12 @@ class Target:
                 prefix = text[max(0, pos-64):pos]
                 if re.search(r"(?:</?(?:\w+:)?|<(?:\w+:)?Name>\s*)$", prefix):
                     continue
-            line += text.count("\n", offset, pos)
-            line_start = max(line_start, text.rfind("\n", offset, pos)+1)
+            line += line_breaks(text, offset, pos)
+            line_start = max(line_start, text.rfind("\n", offset, pos)+1, text.rfind("\r", offset, pos)+1)
             offset = pos
             left = max(line_start, pos-72)
-            right = text.find("\n", end, end+96)
+            eol = EOL.search(text, end, end+96)
+            right = eol.start() if eol else -1
             snippet = text[left:right if right >= 0 else end+96].strip()
             yield dict(path=rel, line=line, column=pos-line_start+1, text=snippet,
                        kind=self.classify(rel, text, match), draft=draft)

@@ -8,6 +8,7 @@ from xml.sax.saxutils import escape
 
 from attribute_removal import EXCLUDED_FOLDERS, files
 import creation
+from module_methods import line_breaks
 from module_slots import ROOT_MODULES, module_owner
 from data_types import attribute_source
 from extension_forms import original
@@ -77,7 +78,7 @@ def form_declaration(rel, text, pos):
 
 def location(rel, text, pos, before, *, previous=None, **extra):
     offset, line, column = previous or (0, 1, 1)
-    line += text.count("\n", offset, pos)
+    line += line_breaks(text, offset, pos)
     start = max(text.rfind("\n", offset, pos), text.rfind("\r", offset, pos)) + 1
     column = (1 if start else column) + len(text[max(start, offset):pos].encode("utf-16-le")) // 2
     sample, at = text[max(0, pos-75):pos+100], min(pos, 75)
@@ -304,7 +305,7 @@ class Plan:
                 dot, receiver = next(tokens, None), next(tokens, None)
                 if dot and dot.group() == "." and receiver and re.fullmatch(r"[^\W\d]\w*", receiver.group()):
                     at = receiver.start()
-                    row["receiver"] = dict(line=text.count("\n", 0, at),
+                    row["receiver"] = dict(line=line_breaks(text, 0, at),
                                            character=len(text[usages.line_start(text, at):at].encode("utf-16-le")) // 2)
             rows.append(row)
         return rows

@@ -52,6 +52,32 @@ class McpDefinition(McpArea):
         self.assertTrue(reply["declared"])
         self.assertIn((self.base.name, self.form, 4), {(r["project"], r["path"], r["line"]) for r in reply["results"]})
 
+    def test_lone_cr_keeps_usage_address(self):
+        # #649: CR LF, a lone CR and LF each end a line, so an address from find_usages works in every tool.
+        caller, callee = name(), name()
+        lines = ["", "&НаКлиенте", f"Процедура {caller}(Команда)", f'\tТекст = "😀"; {callee}();',
+                 '\tСообщить("Готово");', "КонецПроцедуры", "", "&НаСервере", f"Процедура {callee}()",
+                 '\tСообщить("Выполнено");', "КонецПроцедуры", ""]
+        column = len(lines[3][:lines[3].index(callee)].encode("utf-16-le")) // 2 + 1
+        rest = ["\r\n"] * 10
+        for case, breaks in (("CR LF", ["\r\n", *rest]), ("first CR", ["\r", *rest]),
+                             ("several CR", ["\r", "\r\n", "\r", "\n", "\r\n", "\r",
+                                             "\r\n", "\n", "\r", "\r\n", "\r"]),
+                             ("first LF", ["\n", *rest])):
+            with self.subTest(case=case):
+                text = "".join(line + eol for line, eol in zip(lines, breaks)) + lines[-1]
+                (self.base / self.form).write_bytes(b"\xef\xbb\xbf" + text.encode())
+                usages = self.ask("find_usages", self.base.name, modulePath=self.form, method=callee)
+                calls = [(r["line"], r["column"]) for r in usages["results"]
+                         if r["path"] == self.form and r.get("method") == caller]
+                self.assertEqual(calls, [(4, column)])
+                read = self.ask("read_module_source", self.base.name, modulePath=self.form, startLine=4, endLine=4)
+                self.assertEqual(read["source"], lines[3])
+                self.assertEqual(self.ask("find_definition", self.base.name, modulePath=self.form, line=4,
+                                          column=column), self.found(self.base, self.form, 9))
+                structure = self.ask("get_module_structure", self.base.name, modulePath=self.form)
+                self.assertEqual([(m["name"], m["line"]) for m in structure["methods"]], [(caller, 3), (callee, 9)])
+
     def test_local_self_and_manager_calls(self):
         doc = self.manager.split("/")[1]
         write(self.base, self.manager, "&НаСервере\n" + method(self.target))

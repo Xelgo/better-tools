@@ -192,8 +192,18 @@ class Module:
         return start, end
 
 
+def line_breaks(text, start=0, end=None):
+    """Line breaks in text[start:end]. CR LF, a lone CR and LF each end a line, as in the editor and the analyzer.
+
+    Counts may be added up over adjacent ranges, even if a border splits CR LF.
+    """
+    end = len(text) if end is None else end
+    return (text.count("\n", start, end) + text.count("\r", start, end)
+            - text.count("\r\n", start, end + 1))
+
+
 def line_number(text, pos):
-    return text.count("\n", 0, pos) + 1
+    return line_breaks(text, 0, pos) + 1
 
 
 def line_start(text, pos):
@@ -333,8 +343,8 @@ def edit(raw, change):
                 block += eol * max(0, 2 - gap)
             elif not text:
                 block += eol
-        first = line_number(text, start) + block[:block.index(source)].count("\n")
-        last = first + source.count("\n")
+        first = line_number(text, start) + line_breaks(block, 0, block.index(source))
+        last = first + line_breaks(source)
     updated = (text[:start] + block + text[end:]).encode("utf-8")
     bom = codecs.BOM_UTF8 if raw.startswith(codecs.BOM_UTF8) else b""
     return bom + updated, dict(startLine=first, endLine=last)
