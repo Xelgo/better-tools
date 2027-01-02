@@ -2,13 +2,17 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
 from test_mcp_modules import COMMON, OUTER, PURPOSE, McpArea, app, descriptor, method, write
+from check_metadata_scenarios import APP, MCP
 
 SEARCH = "search_in_code"
 MAIN = dict(projectName="Учёт")
@@ -154,6 +158,60 @@ class McpSearch(McpArea):
         handler.server.workspace = self.ws
         handler.gone.return_value = True
         self.assertIsNone(app.mcp_search.request(handler, dict(query="ёж", output="matches")))
+
+    @unittest.skipUnless((APP.parents[2] / "node_modules/@modelcontextprotocol/server/package.json").is_file(),
+                         "Direct MCP stdio needs the desktop SDK")
+    def test_regex_disconnect_stops_before_second_module(self):
+        write(self.main, OBJECT, method("Вторая"))
+        root = Path(self.ws.state["workspacePath"])
+        port = int(self.origin.rsplit(":", 1)[1])
+        # The disposable reader already owns the port that the launcher must discover.
+        with patch.object(app.workspace_mcp, "available_port", return_value=port):
+            app.workspace_mcp.settings(root, port, True)
+        launcher = [sys.executable, "-I", "-B", APP.parents[3] / "starter/workspace.py", "mcp", root]
+        direct = ["node", APP / "mcp.mjs", self.origin, self.key]
+        for command, how in [(direct, "eof"), (launcher, "eof"), (launcher, "terminate"), (launcher, "kill")]:
+            with self.subTest(command=command[0], how=how):
+                self.disconnect_search(command, how)
+
+    def disconnect_search(self, command, how):
+        between, stopped = Event(), Event()
+        gone = app.Handler.gone
+        stop = app.reader_processes.stop_service
+
+        def wait_for_disconnect(handler):
+            if read.called and not between.is_set():
+                between.set()
+                select.select([handler.connection], [], [], 6)
+            return gone(handler)
+
+        def observe_exit(worker):
+            stop(worker)
+            stopped.set()
+
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf8") as proc:
+            try:
+                client = MCP(proc)
+                self.assertIn(SEARCH, client.tools)
+                params = dict(name=SEARCH, arguments=dict(MAIN, query="Ёж|Вторая", regex=True, output="count"))
+                with patch.object(app.Handler, "gone", wait_for_disconnect), \
+                        patch.object(app.reader_processes, "stop_service", observe_exit), \
+                        patch("mcp_search.normalized", wraps=app.mcp_search.normalized) as read:
+                    proc.stdin.write(json.dumps(dict(jsonrpc="2.0", id=99, method="tools/call", params=params)) + "\n")
+                    proc.stdin.flush()
+                    self.assertTrue(between.wait(10))
+                    if how == "eof":
+                        proc.stdin.close()
+                    else:
+                        # Leave our write end open until the reader has reaped the regex worker.
+                        getattr(proc, how)()
+                    self.assertTrue(stopped.wait(4))
+                    read.assert_called_once()
+                proc.wait(timeout=5)
+            finally:
+                proc.stdin.close()
+                if proc.poll() is None:
+                    proc.kill()
 
     def test_filters_and_totals(self):
         for path in (OBJECT, MANAGER, FORM, COMMAND, "Documents/Другой/Ext/ObjectModule.bsl",

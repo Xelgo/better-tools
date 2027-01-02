@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 
@@ -121,6 +122,28 @@ def start(root, config, port):
             raise SystemExit(code or 1)
 
 
+def run_adapter(command):
+    # Only the launcher owns the write end. Even a forced exit gives Node EOF on Windows and Unix.
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as child:
+        def forward():
+            try:
+                with child.stdin as target:
+                    while data := os.read(sys.stdin.fileno(), 65536):
+                        target.write(data)
+                        target.flush()
+            except (OSError, ValueError):
+                # The client or the adapter closed its pipe.
+                pass
+
+        # The adapter can fail to start while the client is still waiting for its first answer.
+        threading.Thread(target=forward, daemon=True).start()
+        try:
+            return child.wait()
+        except KeyboardInterrupt:
+            child.kill()
+            raise
+
+
 def main():
     os.environ.setdefault("ZCODE_DATA_BASE_DIR", str(BASE / ".profile"))
     parser = argparse.ArgumentParser(description="Рабочие области better tools и подключение MCP")
@@ -196,7 +219,7 @@ def main():
     if args.action == "mcp":
         server = config["mcpServers"]["better-tools"]
         script, url, key = server["args"]
-        returncode = subprocess.call([executable(server["command"]), script, url if running else root, key])
+        returncode = run_adapter([executable(server["command"]), script, url if running else root, key])
         raise SystemExit(returncode)
     if not running:
         with reader_lock(root):
