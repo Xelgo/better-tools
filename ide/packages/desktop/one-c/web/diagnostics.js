@@ -302,7 +302,7 @@ window.bslDiagnostics = (() => {
     else if (tracking.has(projects.forPath(path)?.workspaceId)) changedSource(path);
   }
 
-  async function check(entry, force = false) {
+  async function check(entry, force = false, retry = false) {
     const { path, model } = entry;
     openQueue.delete(path);
     const version = model.getVersionId();
@@ -318,8 +318,12 @@ window.bslDiagnostics = (() => {
     const current = () =>
       live.get(path) === entry && entry.request === request && model.getVersionId() === version;
     entry.pending = true;
-    const state = await bslContext.ensureStarted(path);
+    const state = await bslContext.ensureStarted(path, retry);
     if (!current()) return;
+    if (retry && state === "ready" && context?.state === "failed" && context.path === projects.forPath(path)?.cfg.path) {
+      context.state = state;
+      tools();
+    }
     const text = model.getValue();
     const initial = entry.tab.savedText;
     const before = generation;
@@ -342,9 +346,16 @@ window.bslDiagnostics = (() => {
       entry.saved = false;
     }
     entry.failed = !reply.items;
-    replace(path, reply.items);
-    if (entry.failed && active?.model === model && state === "ready")
-      status(tr("Не удалось проверить модуль BSL"), true);
+    if (!entry.failed) replace(path, reply.items);
+    else if (!retry && (state === "ready" || state === "failed") &&
+             !["missing", "cancelled", "unsupported"].includes(reply.state)) {
+      // Keep the last report. Force a fresh push even if the editor text has not changed.
+      setTimeout(() => { if (current()) void check(entry, true, true); }, 1000);
+    } else {
+      // Nobody will refresh the old report now, its lines may belong to another text.
+      replace(path);
+      if (active?.model === model && state === "ready") status(tr("Не удалось проверить модуль BSL"), true);
+    }
   }
 
   function attach(tab) {
@@ -357,10 +368,12 @@ window.bslDiagnostics = (() => {
     void check(entry);
     let timer;
     const changes = model.onDidChangeContent(() => {
+      // A burst of MCP writes must not erase the report or keep postponing its replacement.
+      if (tab.applyingMcp && entry.typing) return;
       clearTimeout(timer);
       entry.pending = true;
       entry.failed = false;
-      replace(path);
+      if (!tab.applyingMcp) replace(path);
       if (projects.forPath(path)?.project.bslChecksDisabled) entry.pending = false;
       else {
         entry.typing = true;

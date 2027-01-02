@@ -226,6 +226,9 @@ class Launch:
             self.finish("error", message)
         elif job["debugReason"] and not self.skip_update:
             self.finish("updateRequired", job["debugReason"], "update_database")
+        elif job["debugReason"]:
+            # The base runs older code: the agent must know that the lines may differ.
+            self.result = dict(self.result, updateSkipped=job["debugReason"])
 
     def submit(self, body=None):
         """Only the initiating window or the headless watcher can continue its own check."""

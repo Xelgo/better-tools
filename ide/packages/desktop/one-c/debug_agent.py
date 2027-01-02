@@ -104,6 +104,8 @@ def request(workspace, body, launch=None):
                       message=launch.result["message"], applicationId=launch.app["id"])
         if "warning" in launch.result:
             result["warning"] = launch.result["warning"]
+        if "updateSkipped" in launch.result:
+            result["updateSkipped"] = launch.result["updateSkipped"]
     return result
 
 

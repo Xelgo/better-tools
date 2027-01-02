@@ -349,6 +349,7 @@ class Launch(debug.Debugger):
         self.spawn.assert_not_called()
         self.start(skipUpdate=True, confirm=True)
         self.running()
+        self.assertEqual(self.read()["updateSkipped"], self.check.return_value)
         self.assertEqual(self.ask("stop", **self.ticket)["state"], "ended")
 
     def test_skip_update_requires_consent_and_keeps_drafts(self):

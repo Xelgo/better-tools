@@ -1,5 +1,6 @@
 """Saved method declarations and complete bodies through the MCP adapter and IDE reader."""
 import json
+from hashlib import sha256
 import os
 import subprocess
 import unittest
@@ -176,16 +177,47 @@ class McpMethods(McpArea):
         self.assertEqual((first["total"], page["total"]), (3, 2))
         self.assertEqual(page["results"][0]["name"], "ПечатьСписка")
 
-    def test_headers_survive_another_query_and_respect_both_limits(self):
+    def test_headers_survive_another_query_within_byte_limit(self):
         args = dict(query="Печать", limit=1)
-        for setting, bound, calls in (("PAGE_METHODS", 3, 2), ("PAGE_METHODS", 2, 3), ("PAGE_BYTES", 1, 4)):
+        methods = app.mcp_methods
+        costs = []
+        for rel in (COMMON, OTHER):
+            raw = (self.main / rel).read_bytes()
+            headers = methods.declarations(methods.normalized(raw.decode("utf-8-sig")), "печать", "contains")
+            costs.append(methods.pack_headers(sha256(raw).hexdigest(), headers)[0])
+        for bound, calls in ((sum(costs), 2), (sum(costs) - 1, 3), (1, 4)):
             dump = app.Dump(self.main)
-            with self.subTest(setting=setting, bound=bound), patch.object(app.mcp_methods, setting, bound), \
+            with self.subTest(bound=bound), patch.object(methods, "PAGE_BYTES", bound), \
                     patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
                 self.assertEqual(app.mcp_methods.search(dump, (), args)["total"], 3)
                 result = app.mcp_methods.search(dump, (), dict(query="печать", exportOnly=True, match="exact"))
                 self.assertEqual(result["total"], 1)
                 self.assertEqual(parse.call_count, calls)
+
+    def test_large_page_reuses_all_revisions(self):
+        methods = app.mcp_methods
+        dump = app.Dump(self.main)
+        cache = methods.HeaderCache()
+        paths = [(f"M{i:05}.bsl", sha256(str(i).encode()).hexdigest()) for i in range(10000)]
+        headers = tuple(methods.Header(name.casefold(), True, name, "function", i, i + 1,
+                                       f"Функция {name}(Ссылка, Дата) Экспорт", (), ())
+                        for i in range(20) for name in [("Получить" if i % 8 == 0 else "Записать") + str(i)])
+        args = dict(query="Получить", limit=100)
+        with patch.object(methods, "_headers", cache), patch.object(methods, "Timer"), \
+                patch.object(methods, "candidates", return_value=paths), \
+                patch.object(methods, "declarations", return_value=headers) as parse, \
+                patch.object(dump, "path") as path, patch.object(dump, "permission", return_value=(True, "")):
+            path.return_value.read_bytes.side_effect = (str(i).encode() for i in range(len(paths)))
+            first = methods.search(dump, (), args)
+            self.assertEqual(first["total"], 30000)
+            self.assertEqual(parse.call_count, 10000)
+            self.assertEqual(len(cache.get(dump)), 10000)
+            second = methods.search(dump, (), dict(args, offset=first["nextOffset"]))
+            self.assertEqual(second["results"][0]["modulePath"], "M00033.bsl")
+            self.assertEqual(second["results"][0]["name"], "Получить8")
+            self.assertEqual(parse.call_count, 10000)
+            self.assertEqual(path.return_value.read_bytes.call_count, 10000)
+            self.assertLessEqual(sum(cost for cost, _ in cache.get(dump).values()), methods.PAGE_BYTES)
 
     def test_page_filter_and_expiry(self):
         dump = app.Dump(self.main)
@@ -207,13 +239,14 @@ class McpMethods(McpArea):
         args = dict(query="Печать", modulePath=COMMON)
         cache = methods.HeaderCache()
         with patch.object(methods, "_headers", cache), patch.object(methods, "Timer") as timer, \
-                patch.object(methods, "monotonic", return_value=0) as now, \
-                patch.object(methods, "PAGE_METHODS", 2):
+                patch.object(methods, "monotonic", return_value=0) as now:
             methods.search(main, (), args)
             now.return_value = 10
             methods.search(main, (), args)
             self.assertTrue(cache.get(main))
-            methods.search(ext, (), args)
+            cost, _ = next(iter(cache.get(main).values()))
+            with patch.object(methods, "PAGE_BYTES", cost):
+                methods.search(ext, (), args)
             self.assertFalse(cache.get(main))
             timer.assert_called_once_with(30, cache.expire)
             timer.return_value.start.assert_called_once()
@@ -225,7 +258,7 @@ class McpMethods(McpArea):
             timer.call_args.args[1]()
             self.assertFalse(cache.pages)
             self.assertIsNone(cache.timer)
-        self.assertLessEqual(methods.PAGE_METHODS, 24_000)
+        self.assertLessEqual(methods.PAGE_BYTES, 24 * 1024 * 1024)
 
     def test_cache_charges_headers_instead_of_bodies(self):
         methods = app.mcp_methods
