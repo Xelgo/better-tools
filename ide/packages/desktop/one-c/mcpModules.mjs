@@ -299,16 +299,8 @@ export const editMethod = (api, { action, name, source, after, region, ...args }
   save(api, args, { method: { action, name, source, after, region } });
 
 export async function moduleStructure(api, { projectName, modulePath }) {
-  const { kind, doc: { text } } = await moduleDocument(api, projectName, modulePath);
-  const methods = [];
-  text.split(LINES).forEach((line, i) => {
-    const m =
-      /^\s*(?:(?:Асинх|Async)\s+)?(Процедура|Функция|Procedure|Function)\s+([\p{L}\p{N}_]+)\s*\(/iu.exec(
-        line,
-      );
-    if (m) methods.push({ name: m[2], kind: m[1], line: i + 1 });
-  });
-  return { project: kind, methods };
+  const { prefix, kind } = findProjectByName(await api("module-projects"), projectName);
+  return { project: kind, ...(await api("methods", prefix + modulePath, { action: "outline" })) };
 }
 
 export async function searchCode(api, { projectName, ...args }) {

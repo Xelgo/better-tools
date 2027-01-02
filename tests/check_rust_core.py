@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"))
 import bsl_service
+import mcp_methods
 import incremental
 from attribute_removal import _FOLD
 import metadata_merge as merge
@@ -226,6 +227,12 @@ def cached_module_search(root, created):
     with patch.object(dump, "owner_id", side_effect=AssertionError("Redundant owner lookup")):
         hit, = bsl_service.search_code(dump, "target", False, 10)["results"]
         assert hit["readOnly"] and hit["modulePath"] == "Locked.bsl"
+        # A call alone is a literal hit. One indexed row must not hide a later declaration.
+        candidates.clear()
+        (root / "Method.bsl").write_bytes("Straße();\rProcedure Straße()\rEndProcedure".encode())
+        hit, = mcp_methods.search(dump, (), dict(query="STRASSE", match="exact"))["results"]
+        assert candidates == ["Method.bsl"] and hit["name"] == "Straße" and hit["readOnly"]
+        assert (hit["startLine"], hit["endLine"]) == (2, 3)
 
 
 def module_search(base):

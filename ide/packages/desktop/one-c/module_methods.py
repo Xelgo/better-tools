@@ -19,6 +19,10 @@ ENDINGS.update(procedure=ENDINGS["процедура"], function=ENDINGS["фун
 ENDS = {word for words in ENDINGS.values() for word in words}
 
 
+def method_head(keyword, name, opening):
+    return keyword in ENDINGS and re.fullmatch(r"[^\W\d]\w*", name) and opening == "("
+
+
 @dataclass(eq=False)
 class Block:
     kind: str
@@ -43,6 +47,11 @@ class Method:
     end: int
     blocks: tuple
     annotations: list
+    decorators: list
+    kind: str
+    declaration: int
+    signature_end: int
+    export: bool
 
 
 class Module:
@@ -146,15 +155,22 @@ class Module:
 
     def method(self, i, first):
         start = self.tokens[first]
-        annotations = [self.text[self.tokens[k].start:self.tokens[k + 1].end]
-                       for k in range(first, i) if self.tokens[k].word == "&"]
+        declaration = self.tokens[i].start
+        marks = [k for k in range(first, i) if self.tokens[k].word == "&"]
+        annotations = [self.text[self.tokens[k].start:self.tokens[k + 1].end] for k in marks]
+        decorators = [self.text[self.tokens[k].start:self.tokens[n - 1].end]
+                      for k, n in zip(marks, marks[1:] + [i])]
         i += self.word(i) not in ENDINGS
+        keyword = self.tokens[i]
+        kind = self.text[keyword.start:keyword.end]
         ending = ENDINGS[self.word(i)]
         name = self.tokens[i + 1] if i + 1 < len(self.tokens) else start
-        if not re.fullmatch(r"[^\W\d]\w*", name.word) or self.word(i + 2) != "(":
+        if not method_head(keyword.word, name.word, self.word(i + 2)):
             self.fail(start.start, "неполный заголовок метода.")
         title = self.text[name.start:name.end]
         i = self.closing(i + 2, ")")
+        export = self.word(i) in ("экспорт", "export")
+        signature_end = self.tokens[i if export else i - 1].end
         while self.word(i) not in ENDS:
             if i >= len(self.tokens) or self.word(i) in ENDINGS:
                 self.fail(start.start, f'у метода "{title}" нет окончания.')
@@ -168,11 +184,21 @@ class Module:
         if self.word(i) == ";":
             end = self.tokens[i]
             i += 1
-        self.methods.append(Method(title, start.start, end.end, start.blocks, annotations))
+        self.methods.append(Method(title, start.start, end.end, start.blocks, annotations,
+                                   decorators, kind, declaration, signature_end, export))
         return i
 
     def find(self, name):
         return [m for m in self.methods if m.name.casefold() == name.casefold()]
+
+    def numbered(self):
+        """Count each line break once, including between adjacent declarations."""
+        previous, line = 0, 1
+        for method in self.methods:
+            start = line + line_breaks(self.text, previous, method.start)
+            line = start + line_breaks(self.text, method.start, method.end)
+            previous = method.end
+            yield method, start, line
 
     def one(self, name):
         found = self.find(name)
@@ -204,6 +230,26 @@ def line_breaks(text, start=0, end=None):
 
 def line_number(text, pos):
     return line_breaks(text, 0, pos) + 1
+
+
+def outline(text):
+    """Keep the declaration line even when annotations start earlier."""
+    try:
+        module = Module(text)
+    except ValueError:
+        # A half-written file still has an outline. Never guess its end lines.
+        rows = []
+        for number, line in enumerate(EOL.split(text), 1):
+            tokens = TOKEN.finditer(line)
+            keyword = next(tokens, None)
+            if keyword and keyword[0].casefold() in ("асинх", "async"):
+                keyword = next(tokens, None)
+            name, opening = next(tokens, None), next(tokens, None)
+            if opening and method_head(keyword[0].casefold(), name[0].casefold(), opening[0]):
+                rows.append(dict(name=name[0], kind=keyword[0], line=number))
+        return rows
+    return [dict(name=m.name, kind=m.kind, line=start + line_breaks(text, m.start, m.declaration), endLine=end)
+            for m, start, end in module.numbered()]
 
 
 def line_start(text, pos):
