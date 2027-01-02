@@ -179,6 +179,34 @@ window.keyLayout = (() => {
   const ignored = event => event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph");
   const shortcut = (event, mac) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 
+  // WebKit can consume Escape even in an empty search field, so the dialog gets no cancel.
+  function searchEscape(event, win, state) {
+    const field = event.target;
+    // Closing a nested dialog can return focus to a button in the parent.
+    if (!event.repeat) state.searchEscape = false;
+    else if (state.searchEscape && field.closest?.("dialog[open]")) return event.preventDefault();
+    if (!field.matches?.("input[type=search]")) return;
+    const dialog = field.closest("dialog");
+    if (!dialog?.open) return;
+    // The query builder stops propagation at its own dialog. Elsewhere let document
+    // handlers (including the merge preview) take the key before the window does.
+    const scope = dialog.matches("#queryDialog, #querySub") ? dialog : win;
+    const fallback = next => {
+      if (next !== event || event.defaultPrevented || !dialog.open || field !== win.document.activeElement) return;
+      event.preventDefault();
+      if (event.repeat || ignored(event)) return;
+      if (field.value) {
+        field.value = "";
+        field.dispatchEvent(new win.Event("input", { bubbles: true }));
+      } else {
+        state.searchEscape = true;
+        if (dialog.dispatchEvent(new win.Event("cancel", { cancelable: true })) && dialog.open) dialog.close();
+      }
+    };
+    scope.addEventListener("keydown", fallback, { once: true });
+    setTimeout(() => scope.removeEventListener("keydown", fallback));
+  }
+
   /** Frame events never bubble to the window that owns the menu. */
   function frame(win, { textHistory = false } = {}) {
     const controller = new AbortController();
@@ -204,6 +232,7 @@ window.keyLayout = (() => {
     const mac = /Mac/.test(navigator.platform);
     const state = {};
     win.addEventListener("keydown", event => {
+      if (event.key === "Escape") return searchEscape(event, win, state);
       if (ignored(event)) return;
       // Only Monaco needs the code of a Ctrl+Alt letter. Leave Alt out of the page fallback.
       if (event.altKey) {

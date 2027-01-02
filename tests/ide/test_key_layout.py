@@ -9,7 +9,7 @@ put the page into the Linux or the Mac window as the shell does.
 import sys
 import unittest
 
-from test_module_panel import Browser, COMMON, DOCUMENT, expect, open_module
+from test_module_panel import Browser, COMMON, DOCUMENT, descriptor, expect, open_module, write
 from test_copy_attributes import BRIDGE, edit
 from test_sheet_borders import SAMPLES, open_sheet, select, write_sheet
 
@@ -162,6 +162,99 @@ class KeyLayout(Browser):
             page.locator("#filter").focus()
             self.fire(page, "KeyV", "м")
             self.assertEqual(page.evaluate("window.btDesktop.clipboardKeys"), ["c", "x", "v"])
+
+    def check_search_escape(self, page, dialog, selector, rows):
+        # A synthetic key has no browser default: neither clearing the search nor cancelling the dialog.
+        field = page.locator(selector)
+        expect(field).to_be_focused()
+        expect(field).to_have_value("")
+        page.locator(dialog).evaluate("""d => {
+            window.cancels = 0;
+            d.addEventListener("cancel", e => { if (++cancels === 1) e.preventDefault(); });
+        }""")
+        self.assertTrue(self.press(page, "Escape", "Escape", selector))
+        self.assertEqual(page.evaluate("cancels"), 1)
+        expect(page.locator(dialog)).to_be_visible()
+        items = page.locator(rows)
+        expect(items.first).to_be_attached()
+        count = items.count()
+        field.fill("zzzNoSuchEntry")
+        expect(items).to_have_count(0)
+        self.assertTrue(self.press(page, "Escape", "Escape", selector))
+        expect(field).to_have_value("")
+        expect(items).to_have_count(count)
+        expect(field).to_be_focused()
+        self.assertEqual(page.evaluate("cancels"), 1)
+        self.assertTrue(self.press(page, "Escape", "Escape", selector))
+        self.assertEqual(page.evaluate("cancels"), 2)
+        expect(page.locator(dialog)).to_be_hidden()
+
+    def test_module_event_search_escape(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            open_module(page)
+            page.evaluate('editor.getAction("one-c.module-event").run()')
+            self.check_search_escape(page, "#wsDialog", "#moduleEventSearch", "#moduleEventList option")
+
+    def test_criterion_search_escape(self):
+        config = self.root / "Configuration.xml"
+        write(self.root, config.name, config.read_text("utf-8-sig").replace(
+            "</ChildObjects>", "<FilterCriterion>Отбор</FilterCriterion></ChildObjects>"))
+        write(self.root, "FilterCriteria/Отбор.xml", descriptor("FilterCriterion", "Отбор", properties=(
+            "<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>50</v8:Length>"
+            "<v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type><Content/>")))
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate('async () => { await show(await resolveFileNode("FilterCriteria/Отбор.xml"), "object"); }')
+            page.click("#objectPage .criterionChoice")
+            self.check_search_escape(page, "#criterionDialog", "#criterionSearch", "#criterionTree input[type=checkbox]")
+
+    def test_search_escape_respects_key_handlers(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate("""() => {
+                const dialog = $("criterionDialog");
+                dialog.showModal();
+                $("criterionSearch").focus();
+                document.addEventListener("keydown", e => e.preventDefault(), {once: true});
+            }""")
+            for init in ({}, {"isComposing": True}, {"repeat": True}):
+                self.assertTrue(self.press(page, "Escape", "Escape", "#criterionSearch", **init))
+                expect(page.locator("#criterionDialog")).to_be_visible()
+            self.assertTrue(self.press(page, "Escape", "Escape", "#criterionSearch"))
+            expect(page.locator("#criterionDialog")).to_be_hidden()
+
+    def test_nested_search_escape(self):
+        with self.session() as page:
+            self.native(page, MAC)
+            page.evaluate('queryEditor.openProject(projects.nodes.find(n => n.workspaceId === "main"))')
+            expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+            page.fill("#querySearch", DOCUMENT)
+            page.locator("#queryCatalog .qsource").dblclick()
+            page.locator("#queryFields").get_by_text("Товары", exact=True).dblclick()
+            search = "#querySub input[type=search]"
+            expect(page.locator(search)).to_be_focused()
+            self.assertTrue(self.press(page, "Escape", "Escape", search))
+            expect(page.locator("#querySub")).to_be_hidden()
+            expect(page.locator("#queryDialog")).to_be_visible()
+            self.assertTrue(self.press(page, "Escape", "Escape", "#queryDialog :focus", repeat=True))
+            expect(page.locator("#queryDialog")).to_be_visible()
+            page.locator("#queryFieldSearch").focus()
+            self.assertTrue(self.press(page, "Escape", "Escape", "#queryFieldSearch"))
+            expect(page.locator("#queryDialog")).to_be_hidden()
+
+    def test_search_escape_without_fallback(self):
+        with self.session() as page:
+            self.window(page)
+            page.locator("#filterProps").focus()
+            self.assertFalse(self.press(page, "Escape", "Escape", "#filterProps"))
+        for script in (None, GTK.replace("Linux x86_64", "Win32")):
+            with self.subTest(script=script), self.session() as page:
+                if script:
+                    self.native(page, script)
+                page.evaluate('() => { $("criterionDialog").showModal(); $("criterionSearch").focus(); }')
+                self.assertFalse(self.press(page, "Escape", "Escape", "#criterionSearch"))
+                expect(page.locator("#criterionDialog")).to_be_visible()
 
     def test_search_fields_undo_typing(self):
         with self.session() as page:
