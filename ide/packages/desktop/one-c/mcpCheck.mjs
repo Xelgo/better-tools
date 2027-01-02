@@ -11,6 +11,9 @@ const MESSAGES = {
     "BSL Analyzer не ответил или остановился, модуль не проверен. Если повторный вызов не поможет, перезапустите рабочую область.",
   unsupported: "Эта версия BSL Analyzer не отдаёт замечания, модуль не проверен.",
   skipped: "Модуль закрыт правилами поддержки, анализатор его не проверяет.",
+  stale: "После записи модуль изменился. Перечитайте его и вызовите check_module.",
+  busy: "Анализатор занят этим модулем. Вызовите check_module позже.",
+  timeout: "Проверка заняла больше 20 секунд. Вызовите check_module.",
 };
 
 const TAB_STATES = {
@@ -54,18 +57,46 @@ export async function checkObject(api, { projectName, ...args }) {
   return reportWarning((route, path) => api(route, prefix + path), result, args);
 }
 
-export async function checkModule(api, { projectName, modulePath, includeAll, offset, limit, waitSeconds }) {
-  const owner = await findProject(api, projectName);
-  const path = owner.prefix + modulePath;
+export async function checkModule(api, args) {
+  const owner = await findProject(api, args.projectName);
+  return checkFile(api, owner.prefix + args.modulePath, owner.kind, args);
+}
+
+// Keep the resolved project path. A later write can still supersede this revision during analysis.
+export async function checkSaved(api, path, result, action, changedLines) {
+  const { modulePath, project, revision, edits } = result;
+  const saved = { ...result, saved: true };
+  const deadline = Date.now() + 20000;
+  const signal = AbortSignal.timeout(20000);
+  const request = (route, file, body) => api(route, file, body, signal);
+  try {
+    const ranges = edits?.flatMap((edit) => edit.ranges) ?? [];
+    if (action === "add" || action === "replace") ranges.push(result);
+    const extra = Buffer.from(changedLines ?? "", "base64");
+    const changed = (line) => (extra[Math.floor(line / 8)] & (1 << (line % 8))) ||
+      ranges.some(({ startLine, endLine }) => startLine <= line && line <= endLine);
+    const check = await checkFile(request, path, project, { modulePath, waitSeconds: 15 },
+      { revision, deadline, changed });
+    if (check.state === "checked" && check.revision !== revision)
+      return { ...saved, check: { state: "stale", message: MESSAGES.stale } };
+    return { ...saved, check };
+  } catch (error) {
+    const message = signal.aborted ? MESSAGES.timeout : error.message;
+    return { ...saved, check: { state: signal.aborted ? "timeout" : "failed", message } };
+  }
+}
+
+async function checkFile(api, path, project, { modulePath, includeAll = true, offset = 0, limit = 100, waitSeconds = 20 }, write) {
   const deadline = Date.now() + waitSeconds * 1000;
   let status = await api("bsl", path, { action: "status" });
   while (status.state === "starting" && Date.now() < deadline) {
     await delay(Math.min(250, Math.max(0, deadline - Date.now())));
     status = await api("bsl", path, { action: "status" });
   }
-  const reply = await api("bsl", path, { action: "checkFile", saved: true });
+  const reply = await api("bsl", path, { action: "checkFile", saved: true,
+    ...(write && { revision: write.revision, checkDeadline: write.deadline }) });
   const tabs = moduleTabs(reply.tabs);
-  const file = { modulePath, project: owner.kind, tabs };
+  const file = { modulePath, project, tabs };
   // Without a result there is no total: an agent must not read it as a module without errors.
   if (!reply.items || reply.skipped) {
     const state = reply.skipped ? "skipped" : reply.state;
@@ -82,9 +113,14 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
     code: String(code ?? ""),
     message,
   }));
+  if (write) {
+    for (const row of rows) if (write.changed(row.line)) row.changed = true;
+  }
+  // An error elsewhere can come from this very write, so hints on the changed lines must not push it out.
+  const priority = (row) => (row.severity === "error" ? 0 : 2) + (row.changed ? 0 : 1);
   const shown = rows
     .filter((row) => includeAll || ["error", "warning"].includes(row.severity))
-    .sort((a, b) => a.line - b.line || a.column - b.column);
+    .sort((a, b) => (write && priority(a) - priority(b)) || a.line - b.line || a.column - b.column);
   const end = offset + limit;
   return {
     ...file,
@@ -100,6 +136,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
     total: shown.length,
     hidden: rows.length - shown.length,
     diagnostics: shown.slice(offset, end),
-    nextOffset: end < shown.length ? end : null,
+    // Only check_module uses line order. Its cursor cannot resume a prioritised sample.
+    ...(write ? { shown: Math.min(limit, shown.length) } : { nextOffset: end < shown.length ? end : null }),
   };
 }

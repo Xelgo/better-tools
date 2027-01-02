@@ -99,7 +99,7 @@ enum Work {
     Folder(String),
     Module(String),
     Binary(String),
-    Skipped,
+    Skipped(String),
 }
 
 enum Answer {
@@ -108,7 +108,7 @@ enum Answer {
     Unread(String),
     Draft(String),
     Binary(String),
-    Skipped,
+    Skipped(String),
     Ignore,
 }
 
@@ -299,7 +299,7 @@ impl Query {
             if *budget == 0 || listing.folders.len() > 8 {
                 out.push(Work::Folder(child));
             } else if self.expand(&child, out, budget).is_err() {
-                out.push(Work::Skipped);
+                out.push(Work::Skipped(child));
             }
         }
         Ok(())
@@ -311,7 +311,9 @@ impl Query {
             Work::Folder(prefix) => {
                 let mut children = Vec::new();
                 match self.expand(&prefix, &mut children, &mut 16) {
-                    Err(_) if self.panel && !prefix.is_empty() => return Ok(Answer::Skipped),
+                    Err(_) if self.panel && !prefix.is_empty() => {
+                        return Ok(Answer::Skipped(prefix))
+                    }
                     result => result?,
                 }
                 Ok(Answer::Children(children))
@@ -327,8 +329,8 @@ impl Query {
                     },
                 )
             }
-            Work::Skipped if self.panel => Ok(Answer::Skipped),
-            Work::Skipped => Err(io::ErrorKind::PermissionDenied.into()),
+            Work::Skipped(prefix) if self.panel => Ok(Answer::Skipped(prefix)),
+            Work::Skipped(_) => Err(io::ErrorKind::PermissionDenied.into()),
         }
     }
 }
@@ -465,8 +467,8 @@ impl Search {
                 Answer::Binary(rel) => self
                     .publish(rel, String::new(), Vec::new(), "binary")?
                     .unwrap_or(false),
-                Answer::Skipped => self
-                    .publish(String::new(), String::new(), Vec::new(), "skipped")?
+                Answer::Skipped(prefix) => self
+                    .publish(prefix, String::new(), Vec::new(), "skipped")?
                     .unwrap_or(false),
                 Answer::Ignore => false,
             };

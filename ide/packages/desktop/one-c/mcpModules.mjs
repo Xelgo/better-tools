@@ -1,5 +1,5 @@
 // Projects and modules for MCP. It stays free of the SDK, so tests run it with Node.js alone.
-import { findProject, findProjectByName, moduleTabs } from "./mcpCheck.mjs";
+import { checkSaved, findProject, findProjectByName, moduleTabs } from "./mcpCheck.mjs";
 
 // CR LF, a lone CR and LF each end a line, as in the editor, find_definition and find_usages.
 const LINES = /\r\n|\r|\n/;
@@ -272,7 +272,7 @@ export async function readModule(api, { projectName, modulePath, startLine, endL
   return { modulePath, project: kind, revision, source, ...moduleState(doc), ...(!support && { readOnly: true }) };
 }
 
-async function save(api, { projectName, modulePath, revision }, change) {
+async function save(api, { projectName, modulePath, revision, check }, change) {
   const { kind, path } = await moduleDocument(api, projectName, modulePath);
   let saved;
   try {
@@ -289,9 +289,13 @@ async function save(api, { projectName, modulePath, revision }, change) {
       ...moduleState(current),
     } });
   }
-  return { modulePath, project: kind, revision: saved.revision, ...saved.method,
+  const result = { modulePath, project: kind, revision: saved.revision, ...saved.method,
+    ...(saved.edits && { edits: saved.edits }),
     ...(saved.externalBuild && { build: saved.externalBuild }) };
+  return check ? checkSaved(api, path, result, change.method?.action, saved.changedLines) : result;
 }
+
+export const editSource = (api, { edits, ...args }) => save(api, args, { edits });
 
 export const writeModule = (api, { source, ...args }) => save(api, args, { text: source });
 
@@ -299,16 +303,8 @@ export const editMethod = (api, { action, name, source, after, region, ...args }
   save(api, args, { method: { action, name, source, after, region } });
 
 export async function moduleStructure(api, { projectName, modulePath }) {
-  const { kind, doc: { text } } = await moduleDocument(api, projectName, modulePath);
-  const methods = [];
-  text.split(LINES).forEach((line, i) => {
-    const m =
-      /^\s*(?:(?:Асинх|Async)\s+)?(Процедура|Функция|Procedure|Function)\s+([\p{L}\p{N}_]+)\s*\(/iu.exec(
-        line,
-      );
-    if (m) methods.push({ name: m[2], kind: m[1], line: i + 1 });
-  });
-  return { project: kind, methods };
+  const { prefix, kind } = findProjectByName(await api("module-projects"), projectName);
+  return { project: kind, ...(await api("methods", prefix + modulePath, { action: "outline" })) };
 }
 
 export async function searchCode(api, { projectName, ...args }) {

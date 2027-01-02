@@ -12,6 +12,7 @@ import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerDumpTools } from "./mcpDump.mjs";
+import { registerMethodTools } from "./mcpMethods.mjs";
 import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerExtensionProjectTools } from "./mcpExtensionProject.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
@@ -20,6 +21,7 @@ import { registerMetadataOrderTools } from "./mcpMetadataOrder.mjs";
 import { registerRoleRightsTools } from "./mcpRoleRights.mjs";
 import { registerPictureWriteTool } from "./mcpPictureWrite.mjs";
 import { registerSheetTemplateTools } from "./mcpSheetTemplate.mjs";
+import { registerModuleEdits, writeOptions } from "./mcpModuleEdits.mjs";
 import { registerAttributeRename } from "./mcpAttributeRename.mjs";
 import {
   borrowMetadata,
@@ -48,7 +50,7 @@ const metadataTools = new Set([
   "get_metadata_details", "get_configuration_properties", "get_tool_guide",
 ]);
 // findScope checks projectName: mainProject, metadataProject or changedProject. With false the tool does it itself.
-function tool(name, description, schema, fn, findScope = mainProject) {
+function tool(name, description, schema, fn, findScope = mainProject, annotations) {
   if (metadataOnly && !metadataTools.has(name)) return;
   const createsProject = ["create_external_folder", "create_external_member", "create_extension_project", "import_infobase"].includes(name);
   const inputSchema = z.strictObject({
@@ -61,7 +63,7 @@ function tool(name, description, schema, fn, findScope = mainProject) {
     ...schema,
   });
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
-  server.registerTool(name, { description, inputSchema }, async ({ workspaceId: expected, ...args }, context) => {
+  server.registerTool(name, { description, inputSchema, annotations }, async ({ workspaceId: expected, ...args }, context) => {
     try {
       if (expected !== undefined && expected !== workspaceId)
         throw Error("workspaceId не соответствует подключению. Используйте MCP нужной рабочей области.");
@@ -526,7 +528,7 @@ tool(
 );
 tool(
   "read_module_source",
-  "Сохранённый текст модуля и revision для записи, строки с единицы. sourceOrigin=disk означает файл на диске, missing — файл ещё не создан (fileExists=false). textSha256 вычислен для всего текста в UTF-8 без BOM с LF. В tabs состояния вкладок как в check_module, edited означает отличный от сохранённого черновик. При readOnly=true правила поддержки запрещают запись.",
+  "Сохранённый текст модуля и revision для записи, строки с единицы. Если знаете имена методов, вызовите read_methods. sourceOrigin=disk означает файл на диске, missing — файл ещё не создан (fileExists=false). textSha256 вычислен для всего текста в UTF-8 без BOM с LF. В tabs состояния вкладок как в check_module, edited означает отличный от сохранённого черновик. При readOnly=true правила поддержки запрещают запись.",
   {
     ...moduleAddress,
     startLine: z.int().positive().default(1),
@@ -535,14 +537,11 @@ tool(
   (args) => readModule(api, args),
   false,
 );
+registerModuleEdits(tool, api, moduleAddress);
 tool(
   "write_module_source",
-  "Записать текст модуля, включая пустой. Используйте revision из read_module_source, не составляйте её из UUID. При конфликте сравните suppliedRevision и currentRevision, перечитайте модуль и проверьте tabs перед повтором. Запись обновит открытые вкладки и может заменить черновик. Пользователь может вернуть его через Ctrl+Z. Изменение модуля внешнего объекта запускает автосборку, состояние доступно в build и get_external_build_status. После записи вызовите check_module.",
-  {
-    ...moduleAddress,
-    source: z.string(),
-    revision: z.string().min(1),
-  },
+  'Записать весь модуль по revision из read_module_source. Для небольших правок используйте edit_module_source. Запись может заменить черновик (отмена в IDE по Ctrl+Z). Автосборку внешнего объекта отслеживайте по build и get_external_build_status. Пример {"projectName":"Учёт","modulePath":"CommonModules/Расчёты/Ext/Module.bsl","revision":"…","source":"Процедура Проба()\\nКонецПроцедуры","check":true}.',
+  { ...moduleAddress, ...writeOptions, source: z.string() },
   (args) => writeModule(api, args),
   false,
 );
@@ -558,15 +557,15 @@ tool(
 );
 tool(
   "edit_module_method",
-  "Заменить, добавить или удалить один метод модуля по revision из read_module_source. source — один метод целиком, с директивами и именем name. Комментарий над методом при замене остаётся, если в source нет своего, при удалении удаляется. add ставит метод после метода after, в конец области region или после последнего метода. В ответе строки метода, для delete — удалённые. Запись обновит вкладки и может заменить черновик. Пользователь может вернуть его через Ctrl+Z. После записи вызовите check_module.",
+  'Изменить один метод по revision из read_module_source. Для replace и add передайте метод целиком с директивами в source. Для add можно указать after или region. В ответе строки метода, для delete — удалённые. Запись может заменить черновик (отмена в IDE по Ctrl+Z). Пример {"projectName":"Учёт","modulePath":"CommonModules/Расчёты/Ext/Module.bsl","revision":"…","action":"add","name":"Проба","source":"Процедура Проба()\\nКонецПроцедуры","check":true}.',
   {
     ...moduleAddress,
-    revision: z.string().min(1),
+    ...writeOptions,
     action: z.enum(["replace", "add", "delete"]),
     name: z.string().min(1),
-    source: z.string().optional(),
-    after: z.string().min(1).optional(),
-    region: z.string().min(1).optional(),
+    source: z.string().optional().describe("При замене комментарий над методом остаётся, если в source нет своего. При удалении он исчезает вместе с методом."),
+    after: z.string().min(1).optional().describe("Вставить после этого метода. Без after и region — после последнего."),
+    region: z.string().min(1).optional().describe("Вставить в конец этой области."),
   },
   (args) => editMethod(api, args),
   false,
@@ -642,11 +641,12 @@ tool(
 );
 tool(
   "get_module_structure",
-  "Заголовки процедур и функций BSL по строкам.",
+  "Все процедуры и функции BSL в модуле. line — строка заголовка, endLine — конец метода. Для поиска по имени вызовите search_methods, для чтения выбранных методов — read_methods.",
   moduleAddress,
   (args) => moduleStructure(api, args),
   false,
 );
+registerMethodTools(tool, api, modulePath, page);
 tool(
   "search_in_code",
   "Ищет текст в сохранённых модулях BSL одного проекта. Передайте modulePath в read_module_source с тем же projectName. При readOnly=true правила поддержки запрещают запись. Непрочитанные файлы указаны в unread.",
