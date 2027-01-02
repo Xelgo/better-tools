@@ -41,8 +41,8 @@ def supports_termination(folder, base):
 def lock_error(message):
     text = message.casefold()
     # Имя в коде и цитата исходной строки в ошибке модуля не говорят о занятой базе.
-    said = "\n".join(line for line in text.splitlines() if "<<?>>" not in line)
-    return bool(re.search(r"(?<!\w)монопольн[а-я]{0,3}(?!\w)", said)) or any(part in text for part in (
+    said = "\n".join(re.sub(r"\(\w+\)", "", line) for line in text.splitlines() if "<<?>>" not in line)
+    return bool(re.search(r"(?<![\w.])монопольн[а-я]{0,3}(?!\w)", said)) or any(part in text for part in (
         "блокировки информационной базы", "блокировка информационной базы",
         "уже открыта конфигуратором", "исключительной блокировки", "exclusive lock",
         "exclusive access", "infobase is locked", "infobase lock",
@@ -88,7 +88,13 @@ def safe_text(base, text):
         text = client_auth.redact(base, text)
     except (ValueError, OSError):
         return tr("Не удалось прочитать сохранённый пароль 1С. Введите его заново.")
-    return re.sub(r'(?im)(?:\b(?:password|пароль|pwd)"?\s*[:=]|(?:^|\s)/P\s+).*', " […]", text)
+    return hide_passwords(text)
+
+
+def hide_passwords(text):
+    """Only the value is hidden: the agent needs the rest of the 1C error. A quote may be cut off at the end."""
+    return re.sub(r'''(?im)((?<![\w.])(?:pwd|password)"?\s*[=:]\s*|(?:^|(?<=\s))/P\s+)'''
+                  r'''(?:""[^"\n]*(?:""|$)|"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)|[^\s;"']+)''', r"\1[…]", text)
 
 
 def answer_text(base, text, activity):

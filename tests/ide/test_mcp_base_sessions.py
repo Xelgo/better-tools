@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 
 from test_mcp_modules import McpArea
 from test_snapshot_owner import Base
-from base_sessions import cluster_sessions, diagnose, lock_error
+from base_sessions import cluster_sessions, diagnose, hide_passwords, lock_error
 from check_forms import descriptor, write
 from debug_launch import Launch
 from debug_session import DebugSession
@@ -279,6 +279,20 @@ class BaseSessions(McpArea):
         agent = Mock(database_update={"stage": "apply"})
         self.assertNotIn("secret", diagnose(self.folder, {}, failure, agent)[0])
 
+    def test_password_filter_keeps_the_error_text(self):
+        for text in ("Справочник.Пользователи.Реквизит.Пароль: неверный тип данных", "Пароль = <<?>>Знач;",
+                     "Неверный пароль: проверьте вход", "Catalog.Users.Password: wrong type"):
+            self.assertEqual(hide_passwords(text), text)
+        for text in ('Usr="a";Pwd="se cret";Ref="b"', 'Pwd=""se cret"";', "Pwd=secret;", "password: secret",
+                     "/N a /P secret /Out b", 'Usr="a";Pwd="se cret'):
+            self.assertNotRegex(hide_passwords(text), "se ?cret")
+        self.assertEqual(hide_passwords('Pwd="x";Ref="b"'), 'Pwd=[…];Ref="b"')
+
+    def test_error_details_hide_the_password_of_a_connection_string(self):
+        self.bind(False)
+        self.failure = PlatformFailure("Ошибка загрузки", 'Ошибка загрузки\nUsr="a";Pwd="secret";')
+        self.assertNotIn("secret", str(self.start(error=True)))
+
     def test_debug_start_answer_hides_the_password_of_a_connection_string(self):
         launch = Launch.__new__(Launch)
         launch.app, launch.result, launch.ready, launch.done = {"base": {}}, {}, Event(), Event()
@@ -292,6 +306,8 @@ class BaseSessions(McpArea):
         self.failure = PlatformFailure(error, error)
         self.assertNotIn("reason", self.start(error=True))
         self.assertFalse(lock_error("Обработка.УстановкаМонопольногоРежима.Форма: неверный элемент"))
+        self.assertFalse(lock_error("{ОбщийМодуль.А.Модуль(5,2)}: Переменная не определена (Монопольно)"))
+        self.assertFalse(lock_error("Справочник.Х.Реквизит.Монопольный: неверный тип"))
         for text in ("Ошибка установки монопольного режима", "Нужен монопольный доступ", "Открыта монопольно"):
             self.assertTrue(lock_error(text), text)
 
