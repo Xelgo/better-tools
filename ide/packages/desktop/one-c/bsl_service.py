@@ -15,6 +15,7 @@ from bsl_help import extracted, help_cache, package, startup_cache
 from bsl_dependencies import Dependencies
 from bsl_documents import Documents
 from bsl_problems import ProjectProblems
+from bsl_reload import resolve_reply
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
 from storage import (checked, runtime, in_workspace, is_removal_name, temporary_directory, process_env,
                      temp_parent, workspace_service_dirs)
@@ -697,6 +698,7 @@ class LanguageServer(Documents):
                     self.activity.log.step(tr("Индексация модулей и метаданных"))
             if not self.loaded.wait(300):
                 raise RuntimeError(tr.shared('Истекло время загрузки проекта BSL Analyzer.'))
+            self.problems.reopen()
             with self.lifecycle:
                 if not self.closed and self.state == 'starting':
                     self.state = 'ready'
@@ -871,9 +873,7 @@ class LanguageServer(Documents):
                                     self.reports[key] = pending = Future()
                                 pending.set_result(params['diagnostics'])
                     elif msg.get('method') == '$/progress':
-                        params = msg.get('params', {})
-                        if params.get('token') == 'bslAnalyzer/Loading' and params.get('value', {}).get('kind') == 'end':
-                            self.loaded.set()
+                        self.problems.metadata.progress(msg.get('params', {}))
                     continue
                 if 'method' in msg:
                     method = msg['method']
@@ -884,12 +884,8 @@ class LanguageServer(Documents):
                     else:
                         replies.put(dict(id=msg['id'],error=dict(code=-32601,message='Unsupported request')))
                     continue
-                future = self.pending.pop(msg['id'], None)
-                if future:
-                    if 'error' in msg:
-                        future.set_exception(RuntimeError(msg['error'].get('message','LSP error')))
-                    else:
-                        future.set_result(msg.get('result'))
+                if future := self.pending.pop(msg['id'], None):
+                    resolve_reply(future, msg)
         except (ValueError, OSError, RuntimeError) as exc:
             reason = error_text(exc)
         finally:

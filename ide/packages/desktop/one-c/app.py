@@ -1363,6 +1363,7 @@ class Handler(WebFileHandler):
                         raise ValueError("Модуль относится к другому проекту. Укажите в projectName его имя из list_projects.")
                     refresh = body.get("action") == "status" and body.get("refresh") is True
                     language=workspace.language(dump, refresh=refresh)
+                    language.problems.metadata.workspace = workspace
                     if body.get('action')!='close':
                         language.status()
                     if body.get("action") == "projectProblems":
@@ -1522,12 +1523,7 @@ class Handler(WebFileHandler):
                     else:
                         payload=save(dump,body,self.path=='/api/preview')
                     if self.path == '/api/save' and 'X-Better-Tools-Workspace' in self.headers:
-                        if address.lower().endswith(".bsl") and payload["revision"] != body["revision"]:
-                            self.server.modules.changed(address, payload["revision"])
-                        elif "bindCommand" in body:
-                            current = payload["bindingInfo"]["moduleRevision"]
-                            if current != body["bindCommand"]["moduleRevision"]:
-                                self.server.modules.changed(address[:-4] + "/Module.bsl", current)
+                        self.server.modules.saved(workspace, dump, address, body, payload)
                     qualify(payload,scope)
                 workspace.events.completed(self.path, body, payload)
             self.reply(payload)

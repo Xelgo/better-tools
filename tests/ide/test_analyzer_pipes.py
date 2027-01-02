@@ -261,6 +261,17 @@ class AnalyzerStartup(unittest.TestCase):
 
 
 class AnalyzerPipes(unittest.TestCase):
+    def test_progress_and_transient_code_reach_the_scan(self):
+        server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace())
+        server.problems.metadata.waiting = True
+        output = b"".join(frame(method="$/progress", params=dict(token="bslAnalyzer/Loading", value=dict(kind=k)))
+                          for k in ("begin", "end")) + frame(id=1, error=dict(code=-32801, message="busy"))
+        server.process = SimpleNamespace(stdout=BytesIO(output), poll=lambda: 0)
+        server.pending[1] = report = Future()
+        server._read()
+        self.assertTrue(server.problems.metadata.finished.is_set())
+        self.assertEqual(report.exception(1).code, -32801)
+
     def test_reading_goes_on_while_a_write_is_blocked(self):
         server = LanguageServer(SimpleNamespace(root=None), install=SimpleNamespace())
         requests = [dict(id=7, method="workspace/configuration", params=dict(items=[{}, {}])),

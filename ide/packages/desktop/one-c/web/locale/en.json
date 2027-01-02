@@ -1342,6 +1342,7 @@
   "Индекс {i}": "Index {i}",
   "Индекс относительно HEAD": "Index against HEAD",
   "Индекс пуст. Изменится только сообщение.": "The index is empty. Only the message will change.",
+  "Индексация модулей и метаданных": "Indexing modules and metadata",
   "Индексируемые поля": "Indexed fields",
   "Индиго": "Indigo",
   "Интерактивная активизация": "Interactive activate",

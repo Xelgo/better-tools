@@ -64,7 +64,7 @@ let retry;
 
 function retryMessage(check, projectName, modulePath, revision) {
   const args = { projectName, modulePath, important: true, afterWrite: revision };
-  const reason = check.reason ? check.reason + "." : {
+  const reason = check.reason === "metadataReload" ? check.message : check.reason ? check.reason + "." : {
     starting: "BSL Analyzer запускается.",
     busy: "Анализатор занят.",
     timeout: "Проверка заняла больше 20 секунд.",
@@ -311,6 +311,8 @@ async function checkFile(api, path, project, args, write) {
   // Without a result there is no total: an agent must not read it as a module without errors.
   if (!reply.items || reply.skipped) {
     const state = reply.skipped ? "skipped" : reply.state;
+    if (reply.reason === "metadataReload")
+      return { ...file, state: "starting", reason: reply.reason, message: reply.message };
     if (state === "starting" && reply.reason)
       return { ...file, state, reason: reply.reason, elapsedSeconds: reply.elapsedSeconds,
         message: reply.reason + ". Модуль ещё не проверен. Повторите вызов." };

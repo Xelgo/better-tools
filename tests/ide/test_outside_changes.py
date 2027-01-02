@@ -616,6 +616,24 @@ class OutsideChanges(Browser):
             self.replace(COMMON, "Проба1(", "Агент1(")
             page.wait_for_function("check => asked.includes(check)", arg=check, timeout=8000)
 
+            page.evaluate("""() => {
+                asked.length = 0;
+                const rpc = bslContext.rpc;
+                let first = true;
+                bslContext.rpc = async body => {
+                    if (body.action === "projectFiles" && first) {
+                        first = false;
+                        asked.push("loading");
+                        return {state:"running", reason:"metadataReload"};
+                    }
+                    return rpc(body);
+                };
+                bslDiagnostics.filesChanged(["Catalogs/Товары.xml"]);
+            }""")
+            page.wait_for_function("check => asked.includes('loading') && asked.includes(check)", arg=check)
+            asked = page.evaluate("asked")
+            self.assertLess(asked.index("loading"), asked.index(check))
+
 
 if __name__ == "__main__":
     unittest.main()

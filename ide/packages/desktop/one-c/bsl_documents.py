@@ -8,7 +8,7 @@ import re
 import time
 
 from bsl_dependencies import DESCRIPTOR
-from bsl_problems import BackgroundCheck, YieldCheck
+from bsl_problems import BackgroundCheck, YieldCheck, reloading
 from language import tr
 
 
@@ -446,10 +446,18 @@ class Documents:
                 self._sync(uri, draft)
 
     def assist(self, body, *, background=False):
-        if background or body['action'] == 'status':
+        action = body['action']
+        if background or action == 'status':
             return self._assist(body, background)
+        checks = action in ("projectFiles", "diagnostic", "checkFile") and not self.skip_checks
+        if checks and self.state == "ready" and self.problems.prepare(body):
+            return reloading()
+        epoch = self.problems.metadata.serial
         with self.problems.priority():
-            return self._assist(body, False)
+            result = self._assist(body, False)
+        if checks and (self.problems.metadata.dirty or epoch != self.problems.metadata.serial):
+            return reloading()
+        return result
 
     def _assist(self, body, background):
         action = body['action']
@@ -504,6 +512,8 @@ class Documents:
         with self._buffers(uri, editor=action != "checkFile", background=background), self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
+                self.problems.drafts.pop(body['path'], None)
+                self.problems.restore.discard(body['path'])
                 self.problems.invalidate([body['path']])
                 if body.get('track'):
                     text = path.read_text('utf-8-sig') if path.is_file() else ''
@@ -526,6 +536,8 @@ class Documents:
                 raise ValueError(tr('Неверный текст модуля'))
             if action == 'diagnostic':
                 if not preview:
+                    self.problems.drafts[body['path']] = text
+                    self.problems.restore.discard(body['path'])
                     ticket = self.problems.begin(body['path'], path)
                 if not self.skip_analyzer:
                     # In push mode an unchanged buffer otherwise reuses the previous report,

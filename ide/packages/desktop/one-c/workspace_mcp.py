@@ -75,6 +75,18 @@ class ModuleWindows:
             return sum(self._send(window, topic="event: workspace\n", revision=revision, **command)
                        for window in self.windows.copy())
 
+    def saved(self, workspace, dump, address, body, payload):
+        if address.lower().endswith(".xml") and payload.get("revision") != body.get("revision"):
+            for server in workspace.languages.copy().values():
+                if dump in (server.dump, server.base_dump, *server.dependencies):
+                    server.problems.metadata_changed()
+        if address.lower().endswith(".bsl") and payload["revision"] != body["revision"]:
+            self.changed(address, payload["revision"])
+        elif "bindCommand" in body:
+            current = payload["bindingInfo"]["moduleRevision"]
+            if current != body["bindCommand"]["moduleRevision"]:
+                self.changed(address[:-4] + "/Module.bsl", current)
+
     def changed(self, path, revision):
         with self.lock:
             for window in self.windows.copy():

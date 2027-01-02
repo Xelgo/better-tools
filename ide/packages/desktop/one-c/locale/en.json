@@ -42,6 +42,7 @@
   "BSL Analyzer завершился с кодом {code}.": "BSL Analyzer exited with code {code}.",
   "BSL Analyzer закрыл канал связи.": "BSL Analyzer closed the connection.",
   "BSL Analyzer не установлен. Доступны локальные подсказки.": "BSL Analyzer not installed. Local suggestions available.",
+  "BSL Analyzer обновляет метаданные. Повторите проверку.": "BSL Analyzer is updating metadata. Repeat the check.",
   "BSL Analyzer установлен и проверен": "BSL Analyzer installed and verified",
   "BSL · Проверка проекта через MCP": "BSL · Project check via MCP",
   "Configuration.xml не читается, объект не проверен.": "Cannot read Configuration.xml. The object was not checked.",

@@ -131,7 +131,7 @@ window.bslDiagnostics = (() => {
     const current = [...live.values()].filter(
       (e) => view.scope() === "all" || projects.forPath(e.path)?.cfg === configuration,
     );
-    const empty = scan?.running
+    const empty = indexing() || (scan?.running
       ? tr("Идёт проверка…")
       : errors[context?.state] ||
         (current.some((e) => e.failed)
@@ -142,7 +142,7 @@ window.bslDiagnostics = (() => {
               ? tr("Нет замечаний по заданным условиям")
               : !current.length && !scan
                 ? tr("Откройте модуль или запустите проверку проекта")
-                : tr("Нет замечаний для отображения"));
+                : tr("Нет замечаний для отображения")));
     view.render(empty, appended);
     additions = [];
   }
@@ -164,7 +164,7 @@ window.bslDiagnostics = (() => {
     run.textContent = view.scope() === "all" ? tr("Проверить все проекты") : tr("Проверить проект");
     run.disabled = context.state !== "ready";
     progress.textContent =
-      errors[context.state] || (scan?.key === context.key && scan.summary) || tr("Открытые модули");
+      indexing() || errors[context.state] || (scan?.key === context.key && scan.summary) || tr("Открытые модули");
   }
   function refresh() {
     if (panel.hidden) return;
@@ -204,6 +204,11 @@ window.bslDiagnostics = (() => {
   // typing, completion or navigation behind a sweep of a popular common module.
   const openQueue = new Set(), diskQueue = new Set(), diskRequests = new Map();
   const tracking = new Set(), changedSources = new Map(), rebuilds = new Map();
+  const reloading = new Set();
+  function indexing() {
+    return reloading.size && targets().some(root => reloading.has(root.workspaceId))
+      ? tr("Индексация модулей и метаданных") : "";
+  }
   let workers = 0, drainTimer, sourceTimer, finding = false;
 
   function schedule(paths = []) {
@@ -341,6 +346,10 @@ window.bslDiagnostics = (() => {
     // 同名模块可能已经关闭并重新打开，须同时校验模型身份与编辑版本。
     if (!current()) return;
     entry.pending = false;
+    if (reply.reason === "metadataReload") {
+      reload(projects.forPath(path));
+      return;
+    }
     if (entry.saved) {
       changedSource(path, entry.saved);
       entry.saved = false;
@@ -408,6 +417,10 @@ window.bslDiagnostics = (() => {
     if (diskRequests.get(path) !== request) return;
     diskRequests.delete(path);
     if (checked.get(path) !== job || live.has(path)) return;
+    if (reply.reason === "metadataReload") {
+      reload(projects.forPath(path));
+      return;
+    }
     if (!reply.items) job.failed++;
     replace(path, reply.items);
   }
@@ -444,9 +457,10 @@ window.bslDiagnostics = (() => {
       progress.textContent = tr("Поиск модулей · {label}", { label: (root.label) + "" });
       const state = await bslContext.ensureStarted(path);
       if (job.stop) break;
-      const { paths, scanId } =
+      const { paths, scanId, reason } =
         state === "ready" ? await bslContext.rpc({ action: "projectFiles", path }) : {};
       if (job.stop) break;
+      if (reason === "metadataReload") reload(root);
       if (!paths) {
         job.failed++;
         continue;
@@ -503,6 +517,7 @@ window.bslDiagnostics = (() => {
 
   function forgetProject(id, keepLive = false) {
     tracking.delete(id);
+    reloading.delete(id);
     clearTimeout(rebuilds.get(id));
     rebuilds.delete(id);
     for (const queue of [openQueue, diskQueue, changedSources, diskRequests])
@@ -515,12 +530,29 @@ window.bslDiagnostics = (() => {
       if (projects.forPath(path)?.workspaceId === id && !(keepLive && live.has(path))) replace(path);
     if (keepLive) refresh();
   }
+  function reload(root) {
+    if (!root?.cfg) return;
+    const id = root.workspaceId;
+    tracking.add(id);
+    if (!reloading.has(id)) {
+      reloading.add(id);
+      for (const [path, entry] of live) if (projects.forPath(path) === root) entry.request = null;
+      for (const path of diskRequests.keys()) if (projects.forPath(path) === root) diskRequests.delete(path);
+      for (const path of reports.keys()) if (projects.forPath(path) === root) replace(path);
+      refresh();
+    }
+    clearTimeout(rebuilds.get(id));
+    rebuilds.set(id, setTimeout(rebuild, 500, id, generation));
+  }
   async function rebuild(id, before) {
     rebuilds.delete(id);
     const root = projects.nodes.find(node => node.workspaceId === id);
     if (!root?.cfg || !tracking.has(id)) return;
     const reply = await bslContext.rpc({ action: "projectFiles", path: root.cfg.path, rebuild: true });
-    if (!reply.paths || !tracking.has(id) || rebuilds.has(id)) return;
+    if (!tracking.has(id) || rebuilds.has(id)) return;
+    if (reply.reason === "metadataReload" || reply.state === "starting") return reload(root);
+    if (reloading.delete(id)) refresh();
+    if (!reply.paths) return;
     const files = new Set(reply.paths);
     for (const path of checked.keys()) {
       if (projects.forPath(path) !== root || files.has(path)) continue;
@@ -532,6 +564,15 @@ window.bslDiagnostics = (() => {
 
   /** The rows of closed modules from the last check of the project follow their files. */
   function filesChanged(paths, reset) {
+    const metadata = new Set();
+    for (const path of paths) {
+      if (/\.xml$/i.test(path) && !/(^|\/)ConfigDumpInfo\.xml$/i.test(path))
+        metadata.add(projects.forPath(path)?.workspaceId);
+    }
+    if (metadata.size) for (const root of projects.nodes) {
+      if (tracking.has(root.workspaceId) && (metadata.has(root.workspaceId) || metadata.has(root.project.owner) ||
+          root.project.visibleExtensions?.some(id => metadata.has(id)))) reload(root);
+    }
     if (reset) for (const root of projects.nodes) {
       const id = root.workspaceId;
       if (!root.cfg || !tracking.has(id) || !reset(root)) continue;
@@ -542,7 +583,7 @@ window.bslDiagnostics = (() => {
       const project = projects.forPath(path);
       if (!project || !tracking.has(project.workspaceId)) continue;
       const rel = path.slice(project.project.prefix.length);
-      if (!/\.bsl$/i.test(rel) && !/^CommonModules\/[^/]+\.xml$/i.test(rel)) continue;
+      if (!/\.bsl$/i.test(rel)) continue;
       if (live.has(path)) saved(path);
       else {
         changedSource(path);

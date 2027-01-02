@@ -1,6 +1,6 @@
 """The panel and headless scans publish to the same per-language-server inventory."""
 from bisect import bisect_right
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import contextmanager
 from itertools import islice
@@ -12,6 +12,7 @@ from typing import NamedTuple
 from uuid import uuid4
 import zlib
 
+import bsl_reload
 from language import localized, tr
 from storage import in_workspace
 
@@ -57,6 +58,7 @@ class Inventory(NamedTuple):
     files: dict
     metadata: dict
     head: tuple
+    dependencies: dict
 
 
 def branch(root):
@@ -77,7 +79,7 @@ def inventory(server, nested):
     support = dump.support
     if support.error or support.locked:
         raise ValueError(tr("Проверка отключена правилами поддержки"))
-    files, metadata = {}, {}
+    files, metadata, dependencies = {}, {}, {}
     roots = [dump, *server.dependencies]
     if server.base_dump:
         roots.append(server.base_dump)
@@ -94,14 +96,26 @@ def inventory(server, nested):
                 rel = path.relative_to(dump.root).as_posix()
                 if dump.permission(rel, support=support)[0]:
                     files[rel] = stamp(path)
-            else:
+            elif path.suffix.lower() == ".bsl":
+                dependencies[path] = stamp(path)
+            elif path.parent != root or path.name.lower() != "configdumpinfo.xml":
                 metadata[path] = stamp(path)
     if dump.external:
         path = dump.path(dump.external)
         metadata[path] = stamp(path)
-    if None in files.values() or None in metadata.values():
+    if any(None in entries.values() for entries in (files, metadata, dependencies)):
         raise OSError
-    return Inventory(dict(sorted(files.items())), metadata, tuple(heads))
+    return Inventory(dict(sorted(files.items())), metadata, tuple(heads), dependencies)
+
+
+def selection(dump, filters, paths):
+    from mcp_search import Filters
+    selector = Filters(filters)
+    selected = selector.selector(dump)
+    matches = [path for path in paths if selected(path)]
+    if hint := selector.hint(filters):
+        raise ValueError(hint)
+    return matches
 
 
 def pack(items, draft):
@@ -124,24 +138,17 @@ class Snapshot:
     """One prefix count per matching block. Pages keep references, not copies of the rows."""
 
     def __init__(self, dump, reports, filters, revision=0, retired=0, *, files=None):
-        from mcp_search import Filters
-
         self.filters = filters
         self.revision, self.retired = revision, retired
         self.compile = set(filters.get("compileCodes", ()))
         self.text = filters.get("text", "").casefold()
-        selector = Filters(filters)
-        selected = selector.selector(dump)
         self.blocks = []
         self.ends = []
         counts = dict.fromkeys(LEVELS, 0)
         codes = Counter()
         total = 0
-        matched = 0
-        for path in files if files is not None else reports:
-            if not selected(path):
-                continue
-            matched += 1
+        matches = selection(dump, filters, files if files is not None else reports)
+        for path in matches:
             if path not in reports:
                 continue
             report = reports[path]
@@ -154,9 +161,8 @@ class Snapshot:
                 if total > before:
                     self.ends.append(total)
                     self.blocks.append((path, report.source, block))
-        if hint := selector.hint(filters):
-            raise ValueError(hint)
-        self.summary = dict(total=total, bySeverity=counts, byCode={}, checkedModules=len(reports), matchedModules=matched,
+        self.summary = dict(total=total, bySeverity=counts, byCode={}, checkedModules=len(reports),
+                            matchedModules=len(matches), matchedComplete=all(p in reports for p in matches),
                             uncheckedModules=0, draftModules=sum(r.source == "draft" for r in reports.values()))
         budget = 9000
         for code, count in codes.most_common(1000):
@@ -262,7 +268,11 @@ class ProjectProblems:
         self.failure = None
         self.failed = {}
         self.halted = None
-        self.stale = False
+        self.metadata = bsl_reload.Metadata(server)
+        self.drafts = {}
+        self.restore = set()
+        self.preferred = set()
+        self.scanning = False
         self.active = None
         self.foreground = 0
         self.deadline = 0
@@ -273,7 +283,6 @@ class ProjectProblems:
         try:
             initial = inventory(self.server, self.nested)
         except (OSError, ValueError):
-            self.stale = True
             return
         with self.lock:
             if self.inventory is None:
@@ -303,17 +312,21 @@ class ProjectProblems:
 
     def background(self, body):
         gate = self.server.buffer_gate
+        interruptions = 0
         while True:
             with gate:
                 while not self.available():
                     gate.wait(self.remaining())
                 self.remaining()
+                if self.metadata.dirty:
+                    raise InterruptedError
                 self.active = BackgroundCheck(self)
             try:
                 return self.server.assist(body, background=True)
             except YieldCheck:
-                # Return to the same file only after the foreground queue drains.
-                continue
+                interruptions += 1
+                if body["action"] == "checkFile" and interruptions == 2:
+                    raise
             finally:
                 with gate:
                     self.active = None
@@ -325,6 +338,9 @@ class ProjectProblems:
         return seconds
 
     def stop(self, token=None):
+        if self.server.closed:
+            self.metadata.finished.set()
+            self.metadata.changed.set()
         with self.lock:
             if not self.worker or token is not None and token != self.token:
                 return False
@@ -336,13 +352,35 @@ class ProjectProblems:
 
     def reset(self):
         with self.lock:
-            self.reports.clear()
-            self.failed.clear()
-            self.tickets.clear()
+            self.clear_reports()
             self.snapshots.clear()
             self.revision += 1
             self.retired = 0
             self.failure = None
+
+    def clear_reports(self):
+        self.reports.clear()
+        self.failed.clear()
+        self.tickets.clear()
+
+    def metadata_changed(self):
+        with self.lock:
+            self.metadata.mark()
+            self.clear_reports()
+            self.revision += 1
+        with self.server.buffer_gate:
+            self.interrupt()
+            self.server.buffer_gate.notify_all()
+
+    def reopen(self):
+        server = self.server
+        for rel, text in self.drafts.copy().items():
+            path = server.dump.path(rel)
+            if not path.is_file():
+                continue
+            root = server.external_root or server.dump.root
+            server._sync((root / rel).as_uri(), text)
+            self.restore.add(rel)
 
     def forget(self, path):
         self.tickets.pop(path, None)
@@ -394,6 +432,53 @@ class ProjectProblems:
         with self.lock:
             return self.scan if self.worker else self.scan + 1
 
+    def observe(self, current):
+        previous = self.inventory
+        if previous and (previous.metadata != current.metadata or
+                         self.server.external_root and previous.files.keys() - current.files.keys()):
+            self.metadata.dirty = True
+
+    def prepare(self, body):
+        # A saved check or a panel rebuild can be the first request after an outside write.
+        current = None
+        if not self.metadata.dirty and self.inventory and (body.get("saved") or body["action"] == "projectFiles"):
+            current = inventory(self.server, self.nested)
+        with self.lock:
+            if current:
+                self.observe(current)
+            if not self.metadata.dirty:
+                return False
+            if not self.worker:
+                self.deadline = time.monotonic() + IDLE
+                self.launch(current, self.nested, False)
+            return True
+
+    def reload(self, current, nested):
+        while self.metadata.dirty:
+            self.metadata.changed.clear()
+            if self.server.closed:
+                raise InterruptedError
+            if self.metadata.changed.wait(bsl_reload.QUIET):
+                current = inventory(self.server, nested)
+                continue
+            stable = inventory(self.server, nested)
+            if stable.metadata != current.metadata:
+                current = stable
+                continue
+            self.metadata.reload()
+            current = inventory(self.server, nested)
+            with self.lock:
+                if self.metadata.changed.is_set() or current.metadata != stable.metadata:
+                    continue
+                self.clear_reports()
+                self.restore = set(self.drafts)
+                self.revision += 1
+                self.failure = None
+                self.metadata.dirty = False
+                if self.inventory:
+                    self.inventory = self.inventory._replace(metadata=current.metadata)
+        return current
+
     def disk(self, uri, body, path, background):
         # Under the document lock, recheck what the other consumer just published.
         rel = body["path"]
@@ -407,6 +492,14 @@ class ProjectProblems:
             if type(first) is int and 0 < first <= report.scan and uri not in self.server.versions:
                 return dict(items=[item for block in report.blocks for item in unpack(block)],
                             revision=report.revision, platform=self.server.platform)
+        if background and rel in self.restore and rel in self.drafts:
+            text = self.drafts[rel]
+            ticket = self.begin(rel, path)
+            if not self.server.skip_analyzer:
+                self.server._sync(uri, text, force=True)
+            result = self.server._diagnose(uri, rel, text, self.active)
+            self.publish(ticket, result, text=text)
+            return result
         if uri in self.server.versions:
             return dict(open=True)
         ticket = self.begin(rel, path)
@@ -425,23 +518,18 @@ class ProjectProblems:
             changed = set()
             if before or previous:
                 changed = {p for p in before.keys() | files.keys() if before.get(p) != files.get(p)}
-            if previous and previous.head != current.head:
+            dependencies = previous.dependencies if previous else {}
+            if previous and (previous.head != current.head or dependencies != current.dependencies):
                 # A checkout can replace callers and callees together, including their saved signatures.
                 for path in self.reports.keys() | self.tickets.keys():
                     self.forget(path)
-            if (previous and previous.metadata != current.metadata or
-                    self.server.external_root and before.keys() - files.keys()):
-                # A watched-file notification has no acknowledgement. The analyzer may still
-                # be reading old metadata, or using a private copy of an external object.
-                self.stale = True
-        if self.stale:
-            if previous and not self.server.skip_analyzer and not self.server.external_root:
-                events = [dict(uri=p.as_uri(), type=3 if p not in current.metadata else 2 if p in previous.metadata else 1)
-                          for p in previous.metadata.keys() | current.metadata.keys()
-                          if previous.metadata.get(p) != current.metadata.get(p)]
-                if events:
-                    self.server._send(method="workspace/didChangeWatchedFiles", params=dict(changes=events))
-            return
+        affected = set()
+        if previous and dependencies != current.dependencies and not self.server.skip_analyzer:
+            events = [dict(uri=p.as_uri(), type=3 if p not in current.dependencies else 2 if p in dependencies else 1)
+                      for p in dependencies.keys() | current.dependencies.keys()
+                      if dependencies.get(p) != current.dependencies.get(p)]
+            self.server._send(method="workspace/didChangeWatchedFiles", params=dict(changes=events))
+            affected.update(files)
         if self.server.external_root:
             self.server._refresh_external()
         for rel in sorted(changed):
@@ -449,14 +537,18 @@ class ProjectProblems:
             if rel not in files and (self.server.dump.root / rel).exists():
                 continue  # No longer in scope (support rules or another project).
             try:
-                self.background(dict(action="dependents", path=rel, created=rel not in before))
+                reply = self.background(dict(action="dependents", path=rel, created=rel not in before))
+                affected.update(reply["paths"])
             except InterruptedError:
                 raise
             except (OSError, ValueError):
                 # Without a readable interface the set of affected callers is unknown.
-                with self.lock:
-                    for path in self.reports.keys() | self.tickets.keys():
-                        self.forget(path)
+                affected.update(files)
+        if affected:
+            # The VFS queues notifications. Discard even panel reports produced in that window.
+            if not self.server.skip_analyzer:
+                self.server.callers.stopped.wait(1)
+            self.invalidate(affected)
         with self.lock:
             if self.inventory != current:
                 self.revision += 1
@@ -472,8 +564,14 @@ class ProjectProblems:
 
     def check(self, rel):
         try:
-            result = self.background(dict(action="checkFile", path=rel))
-        except InterruptedError:
+            body = dict(action="checkFile", path=rel)
+            try:
+                result = self.background(body)
+            except RuntimeError as exc:
+                if getattr(exc, "code", None) not in (-32801, -32800):
+                    raise
+                result = self.background(body)
+        except (InterruptedError, YieldCheck):
             raise
         except TimeoutError:
             return "timeout"
@@ -495,16 +593,28 @@ class ProjectProblems:
                     self.server.buffer_gate.wait(self.remaining())
             if self.server.state != "ready" or not self.server.diagnostics:
                 return
-            self.remaining()
             if current is None:
                 current = inventory(self.server, nested)
-            files = current.files
-            todo = self.changes(current)
-            if self.stale:
+            with self.lock:
+                self.observe(current)
+            current = self.reload(current, nested)
+            if not self.scanning:
                 return
+            self.remaining()
+            files = current.files
+            todo = deque(self.changes(current))
+            preferred = None
             timeouts = 0
-            for rel in todo:
-                reason = self.check(rel)
+            while todo:
+                if preferred is not self.preferred:
+                    preferred = self.preferred
+                    todo = deque(sorted(todo, key=lambda p: p not in preferred))
+                rel = todo.popleft()
+                try:
+                    reason = self.check(rel)
+                except YieldCheck:
+                    todo.append(rel)
+                    continue
                 with self.lock:
                     if rel in self.reports and self.reports[rel].stamp == files[rel]:
                         self.progress["checkedModules"] += 1
@@ -519,8 +629,8 @@ class ProjectProblems:
             with self.lock:
                 missing = self.pending(files)
                 stale = [p for p in missing if p not in self.failed]
-                if stale:
-                    self.failure = dict(state="stale", **progress(len(files), len(missing)),
+                if stale and not self.metadata.dirty:
+                    self.failure = dict(state="stale", reason="inputsChanged", **progress(len(files), len(missing)),
                                         staleCount=len(stale), staleModules=sample(stale))
         except InterruptedError:
             pass  # User stop, idle deadline or shutdown. Keep published reports for the next scan.
@@ -531,13 +641,30 @@ class ProjectProblems:
         finally:
             with self.lock:
                 self.worker = None
+                if self.metadata.dirty and not self.failure and not self.server.closed and self.server.state == "ready":
+                    self.launch(None, nested, self.scanning)
+
+    def launch(self, current, nested, scanning):
+        self.scanning = scanning
+        if current:
+            files = current.files
+            left = len(files) if self.metadata.dirty else len(self.pending(files))
+            self.progress = progress(len(files), left)
+        else:
+            self.progress = progress(None, None)
+        self.scan += 1
+        self.token = uuid4().hex
+        self.start_time = time.time()
+        self.worker = threading.Thread(target=in_workspace(localized(self.refresh)), args=(current, nested),
+                                       daemon=True)
+        self.worker.start()
 
     def request(self, body, nested):
         filters = {k: body[k] for k in ("objects", "modulePath", "severity", "code", "important",
                                         "compileCodes", "text") if k in body}
         with self.readers:
             result = self.read(body, nested, filters)
-            if result["state"] == "stale" and not result.get("reason") and result.get("uncheckedModules") == 0:
+            if result.get("reason") == "reportsChanged" and result.get("uncheckedModules") == 0:
                 return self.read(body, nested, filters)
             return result
 
@@ -559,22 +686,25 @@ class ProjectProblems:
                 self.snapshots.move_to_end(token)
             return snapshot.page(body, token, "snapshot")
         with self.lock:
-            if self.worker:
-                return self.running(status)
-            if self.failure:
+            if not self.worker and self.failure:
                 failure, self.failure = self.failure, None
                 return failure
-            known = bool(self.scan or self.reports or self.stale)
         try:
-            current = inventory(self.server, nested) if known else None
+            current = inventory(self.server, nested)
         except (OSError, ValueError):
             return dict(state="failed", **progress(None, None))
+        files = current.files
+        preferred = set(selection(self.server.dump, filters, files)) if "objects" in filters or "modulePath" in filters else set()
         with self.lock:
-            files = current.files if current else {}
-            if self.stale:
-                return dict(state="stale", **progress(len(files), len(files)), staleCount=len(files),
-                            staleModules=sample(files), reason="reloadRequired")
-            if body.get("retry") is True:
+            self.observe(current)
+            running = bool(self.worker)
+            if not running or preferred and preferred != self.preferred:
+                self.preferred = preferred
+            if running:
+                self.scanning = True
+                if self.metadata.dirty or self.inventory != current or status["state"] == "starting":
+                    return self.running(status)
+            if not running and body.get("retry") is True:
                 self.halted = None
                 self.failed.clear()
                 self.revision += 1
@@ -583,15 +713,9 @@ class ProjectProblems:
             missing = self.pending(files)
             if current != self.inventory and self.halted:
                 self.halted = None
-            if not self.halted and (current is None or current != self.inventory or
-                                    any(p not in self.failed for p in missing)):
-                self.progress = progress(len(files), len(missing)) if current else progress(None, None)
-                self.scan += 1
-                self.token = uuid4().hex
-                self.start_time = time.time()
-                self.worker = threading.Thread(target=in_workspace(localized(self.refresh)), args=(current, nested),
-                                               daemon=True)
-                self.worker.start()
+            if not running and not self.halted and (status["state"] == "starting" or self.metadata.dirty or current != self.inventory or
+                                                    any(p not in self.failed for p in missing)):
+                self.launch(current, nested, True)
                 return self.running(status)
             revision, retired = self.revision, self.retired
             cached = next(((key, item) for key, item in reversed(self.snapshots.items())
@@ -603,10 +727,10 @@ class ProjectProblems:
                 reports = {p: self.reports[p] for p in files if p in self.reports and self.reports[p].stamp == files[p]}
                 failures = [(p, self.failed[p][1]) for p in missing if p in self.failed]
                 halted = self.halted
-        state = "partial" if missing else "checked"
+        state = "running" if running else "partial" if missing else "checked"
         if cached:
             return snapshot.page(body, token, state)
-        snapshot = Snapshot(self.server.dump, reports, filters, revision, retired, files=files)
+        snapshot = Snapshot(self.server.dump, reports, filters, -1 if running else revision, retired, files=files)
         try:
             if current != inventory(self.server, nested):
                 return dict(state="stale", **progress(None, None), reason="inputsChanged")
@@ -618,12 +742,16 @@ class ProjectProblems:
             if halted:
                 details["reason"] = halted
             if not reports:
+                if running:
+                    return dict(state="running", **progress(len(files), len(missing)))
                 return dict(state="failed", checkedModules=0, **details)
             snapshot.summary.update(details)
         token = uuid4().hex
         with self.lock:
-            if self.revision != revision or self.server.state != "ready":
-                return dict(state="stale", **progress(len(files), len(self.pending(files))))
+            if self.metadata.dirty:
+                return self.running(status)
+            if (not running and self.revision != revision) or self.server.state != "ready":
+                return dict(state="stale", reason="reportsChanged", **progress(len(files), len(self.pending(files))))
             self.snapshots[token] = snapshot
             while len(self.snapshots) > 8:
                 self.snapshots.popitem(last=False)
@@ -643,9 +771,18 @@ class ProjectProblems:
                     steps=[dict(title=message, started=started, state="running")]))
 
     def running(self, status):
+        if self.metadata.dirty:
+            left = self.progress.get("uncheckedModules")
+            return dict(**reloading(), checkedModules=0,
+                        uncheckedModules=None if left is None else left + self.progress["checkedModules"])
         if status["state"] == "starting":
             return dict(state="starting", reason=status["reason"], **self.progress)
         return dict(state="running", **self.progress)
+
+
+def reloading():
+    return dict(state="running", reason="metadataReload",
+                message=tr("BSL Analyzer обновляет метаданные. Повторите проверку."))
 
 
 def progress(total, unchecked):
