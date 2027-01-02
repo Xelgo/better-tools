@@ -117,7 +117,7 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
     delete t.autosaveError;
     debugTools.saved(t, doc.text, t.saved);
     // The tab has no edits now, but closing it would lose the replaced draft without a question.
-    if (draft && changed && !merged) t.replacedDraft = true;
+    if (replaced || (draft && changed && !merged)) t.replacedDraft = true;
     if (replaced) t.mcpNotice = replaced;
     else if (draft && changed) t.mcpNotice = merged
       ? tr("MCP обновил модуль. Ваши правки остались во вкладке.")
@@ -225,7 +225,8 @@ window.watchMetadata = () => {
         const bytes = new TextEncoder().encode(t.model.getValue(monaco.editor.EndOfLinePreference.LF));
         const hash = await crypto.subtle.digest("SHA-256", bytes);
         const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
-        state = hex === digest ? "current" : t.dirty ? "edited" : "pending";
+        if (hex === digest) state = t.replacedDraft ? "replaced" : "current";
+        else state = t.dirty ? "edited" : "pending";
       }
       return bslContext.rpc({ action: "tabState", path, check, state });
     }

@@ -901,6 +901,39 @@ class EditModuleSource(McpArea):
             page.wait_for_function("active.dirty && editor.getValue() === '// Черновик'")
             self.assertIn("Цена = 1;", self.read()["source"])
 
+    def test_edits_around_draft_report_replacement(self):
+        server = self.ws.language(self.ws.resolve(COMMON)[0])
+        reloaded = Event()
+        assist = server.assist
+
+        def after_reload(body):
+            if body["action"] == "checkFile" and body.get("saved"):
+                self.assertTrue(reloaded.wait(10))
+            return assist(body)
+
+        with self.page() as page:
+            self.open_module(page, COMMON)
+            page.evaluate("setAutosave(600); editor.setValue(editor.getValue().replace('Сумма', 'МойЧерновик'))")
+            page.wait_for_function("active.dirty")
+            draft = page.evaluate("editor.getValue()")
+            with patch.object(server, "assist", side_effect=after_reload), ThreadPoolExecutor(max_workers=1) as pool:
+                saved = pool.submit(self.change, dict(oldText="Расчёт", newText="Итог"),
+                                    dict(oldText="КонецПроцедуры", newText="КонецПроцедуры // конец"), check=True)
+                try:
+                    page.wait_for_function("active.replacedDraft && !active.dirty")
+                finally:
+                    reloaded.set()
+                result = saved.result(10)
+            tab, = result["check"]["tabs"]
+            self.assertEqual(tab["state"], "replaced")
+            self.assertIn("Ctrl+Z", tab["message"])
+            self.assertNotIn("МойЧерновик", json.dumps(result, ensure_ascii=False))
+            self.assertEqual(self.read()["tabs"], [tab])
+            page.evaluate("editor.focus()")
+            page.keyboard.press("ControlOrMeta+z")
+            page.wait_for_function("text => active.dirty && editor.getValue() === text", arg=draft)
+            self.assertEqual(self.read()["tabs"][0]["state"], "edited")
+
     def test_extension_and_external_processor(self):
         before = self.file.read_bytes()
         ext, outer = self.folder / "Дополнение", self.folder / "Внешние"
