@@ -150,6 +150,16 @@ function layout(doc, project) {
   return doc.layout;
 }
 
+function briefLayout(item) {
+  const { kind, ref, name, data, origin, changed, barRef, children, bar } = item;
+  const result = { kind, ref, name, data, origin, changed, barRef,
+    children: children.map(briefLayout), bar: bar.map(briefLayout) };
+  for (const key of ["SearchStringAddition", "SearchControlAddition", "ViewStatusAddition"]) {
+    if (item[key]) result[key] = { ref: item[key].ref };
+  }
+  return result;
+}
+
 function commandTooltip(doc, command) {
   const commands = doc.nodes.filter(
     (n) => n.kind === "Command" && n.parent === "0" && n.name === command,
@@ -484,9 +494,11 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "get_form_layout_snapshot",
-    "Дерево управляемой формы, основной реквизит с именем и типами (mainAttribute), пути данных с типами и видами (dataPaths), команды и версии файлов. Для полей по одной ссылке списка передайте listReference, например Список.Ref. Настройки отдельного списка читает и меняет form_dynamic_list. Для свойств передайте refs и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
-    { formPath: fqn, listReference: z.string().min(1).optional().describe("Прямой путь с reference=true из dataPaths") },
-    async ({ formPath, listReference }, project) => {
+    "Начните с brief=true. Снимок содержит дерево элементов с именами, видами, ref и путями данных (data), основной реквизит (mainAttribute), команды и версии файлов. Полный снимок по умолчанию включает также доступные пути с типами и видами (dataPaths), события и оформление. В полном режиме можно раскрыть ссылку списка через listReference, например Список.Ref. Настройки списка читает и меняет form_dynamic_list. Для свойств передайте refs и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    { formPath: fqn, brief: z.boolean().optional(),
+      listReference: z.string().min(1).optional().describe("Прямой путь с reference=true из dataPaths") },
+    async ({ formPath, listReference, brief }, project) => {
+      if (brief && listReference) throw Error("Для listReference запросите полный снимок без brief=true.");
       const file = await formFile(project, formPath.replace(".Forms.", ".Form."));
       const doc = await project.api("document", file);
       if (listReference) {
@@ -499,7 +511,13 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
         layoutBorrowed: false,
         hint: globalThis.formSourceHint,
       };
-      return { ...layout(doc, project), ...hint, dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
+      const tree = layout(doc, project);
+      if (brief) {
+        const { mainAttribute, attributes, commands, buttons, moduleRevision, stamp, extensionForm } = bindings(doc, project);
+        return { ...briefLayout(tree), ...hint, revision: doc.revision, moduleRevision, stamp, extensionForm,
+          mainAttribute, attributes, commands, buttons };
+      }
+      return { ...tree, ...hint, dataPaths: doc.formPaths, formElementKinds: doc.formElementKinds,
         formFieldKinds: doc.formFieldKinds, formColumnKinds: doc.formColumnKinds,
         revision: doc.revision, ...bindings(doc, project) };
     },

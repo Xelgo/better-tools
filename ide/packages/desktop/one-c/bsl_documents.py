@@ -14,6 +14,15 @@ class StaleCheck(TimeoutError):
     """An obsolete pull request needs the same LSP cancellation as an expired one."""
 
 
+def method_range(text, name):
+    from module_methods import Module, line_number
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(tr("Укажите имя метода в method."))
+    module = Module(text)
+    start, end = module.lines(module.one(name))
+    return dict(startLine=line_number(text, start), endLine=line_number(text, end))
+
+
 class SavedCheck:
     """One deadline for startup, the disk read and the LSP report after a write."""
 
@@ -129,7 +138,7 @@ class Documents:
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
                                 quickFix=self._key(d) in fixes) for d in items + check(text, rel, self.dump, disabled=self.disabled, existing=items)])
 
-    def _check_file(self, uri, rel, path, saved=False, saved_check=None):
+    def _check_file(self, uri, rel, path, saved=False, saved_check=None, method=None):
         """MCP checks disk under the document lock. The last LSP buffer may lag even a clean tab."""
         def lines(value):
             return value.replace('\r\n', '\n').replace('\r', '\n')
@@ -142,6 +151,7 @@ class Documents:
         if saved_check and saved_check.revision != revision:
             raise StaleCheck
         text = lines(raw.decode('utf-8-sig'))
+        bounds = method_range(text, method) if method is not None else None
         if not saved:
             self.callers.remember(rel, text)
         if version and lines(draft) == text:
@@ -153,6 +163,8 @@ class Documents:
             self._sync(uri, text, force=True)
         try:
             result = dict(self._diagnose(uri, rel, text, saved_check), revision=revision, platform=self.platform)
+            if bounds:
+                result["methodRange"] = bounds
             if saved_check:
                 saved_check.remaining()
             if saved:
@@ -291,7 +303,7 @@ class Documents:
                 if not path.is_file():
                     raise ValueError(tr('У модуля ещё нет файла, проверять нечего'))
                 try:
-                    return self._check_file(uri, body['path'], path, True)
+                    return self._check_file(uri, body['path'], path, True, method=body.get("method"))
                 except (RuntimeError, OSError):
                     return dict(state='failed')
             text = body['text']

@@ -3,7 +3,7 @@
 from base64 import b64encode
 from bisect import bisect_right
 import codecs
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 from itertools import pairwise
 import json
 import unicodedata
@@ -27,7 +27,38 @@ def module_update(raw, body):
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError(tr("Некорректный текст модуля"))
     # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
-    return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), {}
+    updated = encode_text(raw, text, empty_eol="\r\n", keep_lines=True)
+    details = {"changedLines": changed_lines(raw, text)} if body.get("trackChanges") is True else {}
+    return updated, details
+
+
+def changed_lines(raw, text):
+    before, after = EOL.split(raw.decode("utf-8-sig")), EOL.split(text)
+    extra = bytearray()
+    # Repeated lines are poor anchors. Compare by position if the line count is unchanged.
+    if len(before) == len(after):
+        for number, (old, new) in enumerate(zip(before, after), 1):
+            if old != new:
+                mark_lines(extra, number, number)
+    else:
+        # Trim matching ends before SequenceMatcher ignores frequent lines.
+        first, stop = 0, min(len(before), len(after))
+        while first < stop and before[first] == after[first]:
+            first += 1
+        tail = 0
+        while tail < stop - first and before[-1 - tail] == after[-1 - tail]:
+            tail += 1
+        changes = SequenceMatcher(None, before[first:len(before) - tail], after[first:len(after) - tail])
+        for tag, _, _, start, end in changes.get_opcodes():
+            if tag in ("insert", "replace"):
+                mark_lines(extra, first + start + 1, first + end)
+    return b64encode(extra).decode("ascii")
+
+
+def mark_lines(extra, first, last):
+    extra.extend(bytes(max(0, last // 8 + 1 - len(extra))))
+    for number in range(first, last + 1):
+        extra[number // 8] |= 1 << (number % 8)
 
 
 def refusal(index, reason):
@@ -242,7 +273,7 @@ class Fragments:
         # Only the Reader and MCP exchange the overflow bitmap, never the client.
         extra = bytearray()
         pos, line = 0, 1
-        for i, (_, _, index, _) in enumerate(changes):
+        for i, (left, right, index, _) in enumerate(changes):
             block = parts[2 * i + 1]
             start = pos + len(parts[2 * i])
             first = line + line_breaks(text, pos, start)
@@ -253,9 +284,11 @@ class Fragments:
             if len(ranges) < PLACES:
                 ranges.append(dict(startLine=first, endLine=last))
             elif first <= last:
-                extra.extend(bytes(max(0, last // 8 + 1 - len(extra))))
-                for number in range(first, last + 1):
-                    extra[number // 8] |= 1 << (number % 8)
+                mark_lines(extra, first, last)
+            # An empty replacement can still change a surviving line.
+            if not block and ((left and self.text[left - 1] != "\n") or
+                              (right < len(self.text) and self.text[right - 1] != "\n")):
+                mark_lines(extra, first, first)
         details = {"edits": results}
         if extra:
             details["changedLines"] = b64encode(extra).decode("ascii")

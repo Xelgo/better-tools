@@ -276,7 +276,7 @@ async function save(api, { projectName, modulePath, revision, check }, change) {
   const { kind, path } = await moduleDocument(api, projectName, modulePath);
   let saved;
   try {
-    saved = await api("save", path, { revision, ...change });
+    saved = await api("save", path, { revision, ...change, ...(check && "text" in change && { trackChanges: true }) });
   } catch (error) {
     if (error.status !== 409) throw error;
     // Read again after rejection: the file may have changed between the initial read and publication.
@@ -292,7 +292,7 @@ async function save(api, { projectName, modulePath, revision, check }, change) {
   const result = { modulePath, project: kind, revision: saved.revision, ...saved.method,
     ...(saved.edits && { edits: saved.edits }),
     ...(saved.externalBuild && { build: saved.externalBuild }) };
-  return check ? checkSaved(api, path, result, change.method?.action, saved.changedLines) : result;
+  return check ? checkSaved(api, path, result, change.method?.action, saved.changedLines, projectName) : result;
 }
 
 export const editSource = (api, { edits, ...args }) => save(api, args, { edits });

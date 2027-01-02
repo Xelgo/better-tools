@@ -272,7 +272,10 @@ class EditModuleSource(McpArea):
         source = method("Расчёт", "\tЖдать Б();\n")
         whole = self.mcp.call(WHOLE, **self.address, source=source, revision=self.read()["revision"], check=True)
         self.assertTrue(whole["saved"])
-        self.assert_check_sample(whole["check"])
+        ordinary = self.mcp.call("check_module", **self.address)
+        self.assertIsNone(ordinary.pop("nextOffset"))
+        ordinary["diagnostics"][0]["changed"] = True
+        self.assertEqual(whole["check"], dict(ordinary, shown=1, hiddenBySeverity=dict(error=0, warning=0, info=0, hint=0)))
         self.assertEqual(whole["check"]["diagnostics"][0]["code"], "AwaitOutsideAsync")
         replaced = self.mcp.call(METHOD, **self.address, revision=whole["revision"], check=True,
                                  name="Расчёт", action="replace", source=method("Расчёт", "\tБ(); // ВНИМАНИЕ\n"))
@@ -283,19 +286,61 @@ class EditModuleSource(McpArea):
         check = result["check"]
         self.assertEqual(check["revision"], result["revision"])
         self.assertEqual([(d["code"], d["line"], d.get("changed")) for d in check["diagnostics"]],
-                         [("AwaitOutsideAsync", 2, True), ("ВНИМАНИЕ", 3, None)])
-        for item in check["diagnostics"]:
-            item.pop("changed", None)
-        self.assert_check_sample(check)
+                         [("AwaitOutsideAsync", 2, True)])
+        self.assertEqual((check["total"], check["shown"], check["hidden"]), (2, 1, 1))
+        self.assertEqual(check["hiddenBySeverity"], dict(error=0, warning=1, info=0, hint=0))
+        ordinary = self.mcp.call("check_module", **self.address)
+        self.assertEqual([(d["code"], d["line"], d.get("changed")) for d in ordinary["diagnostics"]],
+                         [("AwaitOutsideAsync", 2, None), ("ВНИМАНИЕ", 3, None)])
         page = self.mcp.call(WHOLE, **self.address, revision=result["revision"], check=True,
                              source="// СОВЕТ\n" * 101)["check"]
-        self.assertEqual((len(page["diagnostics"]), page["total"], page["shown"]), (100, 101, 100))
-        self.assert_check_sample(page)
-
-    def assert_check_sample(self, check):
+        self.assertEqual((len(page["diagnostics"]), page["total"], page["shown"]), (1, 101, 101))
+        row, = page["diagnostics"]
+        self.assertEqual((row["code"], row["severity"], row["changed"]), ("СОВЕТ", "hint", True))
+        self.assertEqual(row["lines"], [[line, 4] for line in range(1, 102)])
         ordinary = self.mcp.call("check_module", **self.address)
-        self.assertEqual(ordinary.pop("nextOffset"), 100 if ordinary["total"] > 100 else None)
-        self.assertEqual(check, dict(ordinary, shown=len(ordinary["diagnostics"])))
+        self.assertEqual((ordinary["nextOffset"], ordinary["total"], len(ordinary["diagnostics"])), (100, 101, 100))
+        self.assertEqual([(d["line"], d["column"]) for d in ordinary["diagnostics"]], [(i, 4) for i in range(1, 101)])
+        self.assertEqual(row["message"], ordinary["diagnostics"][0]["message"])
+        self.assertLess(len(json.dumps(page)) * 10, len(json.dumps(ordinary)))
+
+    def test_short_check_and_error_cap(self):
+        self.file.write_bytes(b"// x\n" * 900 + b"// edit")
+        items = [dict(range=dict(start=dict(line=i, character=1)), severity=2, code="ExampleWarning",
+                      message="Пример предупреждения в сохранённом модуле до исправления строки.") for i in range(900)]
+
+        def respond(body):
+            if body["action"] == "status":
+                return dict(state="ready")
+            return dict(items=items, revision=sha256(self.file.read_bytes()).hexdigest())
+
+        def size(answer):
+            return len(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
+
+        with patch.object(bsl_service.LanguageServer, "assist", side_effect=respond):
+            reply = self.change(dict(oldText="edit", newText="edited"), check=True)
+            check = reply["check"]
+            self.assertEqual((check["total"], check["shown"], check["hidden"], check["diagnostics"]), (900, 0, 900, []))
+            self.assertEqual(check["hiddenBySeverity"], dict(error=0, warning=900, info=0, hint=0))
+            self.assertIn("check_module", check["hint"])
+            ordinary = self.mcp.call("check_module", **self.address)
+            self.assertGreater(size(ordinary), 14000)
+            self.assertLess(size(reply), 800)
+            items.append(dict(items[1], severity=1, code="FarError", message="Ошибка"))
+            reply = self.change(dict(oldText="edited", newText="edit"), check=True)
+            self.assertLess(size(reply), 850)
+            error, = reply["check"]["diagnostics"]
+            self.assertEqual((error["code"], error["line"], error.get("changed")), ("FarError", 2, None))
+            items.extend(dict(items[i], severity=1) for i in range(105))
+            items.append(dict(items[0], range=dict(start=dict(line=900, character=0)), severity=3))
+            check = self.change(dict(oldText="edit", newText=""), check=True)["check"]
+            self.assertEqual((check["total"], check["shown"], check["hidden"]), (1007, 101, 906))
+            self.assertEqual(check["hiddenBySeverity"], dict(error=6, warning=900, info=0, hint=0))
+            self.assertEqual(check["diagnostics"][-1]["severity"], "info")
+            self.assertTrue(check["diagnostics"][-1]["changed"])
+            self.assertEqual(sum(len(d.get("lines", [None])) for d in check["diagnostics"][:-1]), 100)
+            errors = self.mcp.call("check_module", **self.address, severity="error", offset=100)
+            self.assertEqual((errors["total"], len(errors["diagnostics"])), (106, 6))
 
     def test_places_and_priority_before_limit(self):
         self.file.write_bytes(b"x\n" * 7000)
@@ -319,13 +364,40 @@ class EditModuleSource(McpArea):
                 dict(startLine=i, endLine=i) for i in range(2101, 2121)])])
             self.assertNotIn("changedLines", result)
             check = result["check"]
-            self.assertEqual((check["total"], check["shown"], len(check["diagnostics"])), (153, 100, 100))
+            self.assertEqual((check["total"], check["shown"], len(check["diagnostics"])), (153, 3, 3))
+            self.assertEqual(check["hiddenBySeverity"], dict(error=0, warning=0, info=0, hint=150))
             self.assertNotIn("nextOffset", check)
-            self.assertEqual([(d["line"], d.get("changed")) for d in check["diagnostics"][:4]],
-                             [(2501, True), (2001, None), (2500, True), (1, None)])
+            self.assertEqual([(d["line"], d.get("changed")) for d in check["diagnostics"]],
+                             [(2501, True), (2001, None), (2500, True)])
             page = self.mcp.call("check_module", **self.address)
             self.assertEqual(page["nextOffset"], 100)
             self.assertEqual([d["line"] for d in page["diagnostics"]], list(range(1, 101)))
+
+    def retry_args(self, result):
+        message = result["check"]["message"]
+        self.assertIn("check_module(", message)
+        return json.loads(message.split("check_module(", 1)[1].removesuffix(")."))
+
+    def test_retry_for_disjoint_changes_and_deletions(self):
+        self.file.write_bytes(b"// x\n// other\n" * 23)
+        with patch.object(bsl_service.LanguageServer, "assist", return_value=dict(state="busy")):
+            result = self.change(dict(oldText="x", newText="y", all=True), check=True)
+            args = self.retry_args(result)
+            self.assertEqual(args, dict(self.address, ranges=[[i, i] for i in range(1, 47, 2)]))
+        items = [dict(range=dict(start=dict(line=i, character=0)), severity=2, message="Пример") for i in range(46)]
+        with patch.object(bsl_service.LanguageServer, "assist", side_effect=[dict(state="ready"), dict(items=items)]):
+            page = self.mcp.call("check_module", **args)
+        self.assertEqual([d["line"] for d in page["diagnostics"]], list(range(1, 47, 2)))
+        self.assertEqual(page["hiddenBySeverity"]["warning"], 23)
+        with patch.object(bsl_service.LanguageServer, "assist", return_value=dict(state="busy")):
+            source = self.read()["source"].replace("// y", "// z", 1)
+            whole = self.mcp.call(WHOLE, **self.address, revision=result["revision"], source=source, check=True)
+            self.assertEqual(self.retry_args(whole), dict(self.address, startLine=1, endLine=1))
+            inserted = self.mcp.call(WHOLE, **self.address, revision=whole["revision"], check=True,
+                                     source=source.replace("// other", "// a\n// b\n// other", 1))
+            self.assertEqual(self.retry_args(inserted), dict(self.address, startLine=2, endLine=3))
+            removed = self.change(dict(startLine=1, endLine=1, newText=""), check=True)
+            self.assertEqual(self.retry_args(removed), dict(self.address, severity="error"))
 
     def test_inflight_check_expires_and_restores_draft(self):
         server = self.ws.language(self.ws.resolve(COMMON)[0])
@@ -346,6 +418,7 @@ class EditModuleSource(McpArea):
             waiting.assert_called_once()
         self.assertTrue(result["saved"])
         self.assertEqual(result["check"]["state"], "timeout")
+        self.assertEqual(self.retry_args(result), dict(self.address, startLine=2, endLine=2))
         calls = [call.kwargs for call in send.call_args_list]
         self.assertEqual([c["method"] for c in calls], ["textDocument/didChange", "textDocument/diagnostic",
                                                        "$/cancelRequest", "textDocument/didChange"])
@@ -371,6 +444,7 @@ class EditModuleSource(McpArea):
             waiting.assert_called_once()
         self.assertTrue(result["saved"] and newer[0]["saved"])
         self.assertEqual((result["check"]["state"], newer[0]["check"]["state"]), ("stale", "busy"))
+        self.assertEqual(self.retry_args(newer[0]), dict(self.address, startLine=2, endLine=2))
         self.assertEqual([c.kwargs["method"] for c in send.call_args_list],
                          ["textDocument/didOpen", "textDocument/didClose"])
         self.assertNotIn(uri, server.versions)
@@ -388,10 +462,12 @@ class EditModuleSource(McpArea):
               actions.push(body.action);
               now += 15000;
               return {state: "starting"};
-            }, "Module.bsl", {revision: "saved"});
+            }, "Module.bsl", {revision: "saved", modulePath: "Module.bsl", startLine: 4, endLine: 9},
+               "replace", undefined, "Проект");
             assert.deepEqual(actions, ["status", "checkFile"]);
             assert.equal(result.check.state, "starting");
             assert.match(result.check.message, /запускается/);
+            assert.ok(result.check.message.includes('check_module({"projectName":"Проект","modulePath":"Module.bsl","startLine":4,"endLine":9})'));
         """
         subprocess.run(["node", "--input-type=module", "-e", script, (APP / "mcpCheck.mjs").as_uri()], check=True)
 
@@ -405,6 +481,7 @@ class EditModuleSource(McpArea):
         self.assertTrue(result["saved"])
         self.assertEqual(result["check"]["state"], "timeout")
         self.assertIn("check_module", result["check"]["message"])
+        self.assertEqual(self.retry_args(result), dict(self.address, startLine=2, endLine=2))
         self.assertEqual(result["revision"], self.read()["revision"])
         self.assertIn("Цена", self.read()["source"])
 

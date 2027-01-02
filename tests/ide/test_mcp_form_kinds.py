@@ -21,9 +21,9 @@ class McpFormKinds(McpArea):
         super().setUp()
         self.fixture()
 
-    def fixture(self, controls="", extra=""):
+    def fixture(self, controls="", extra="", column_count=3):
         self.root = self.folder / name()
-        self.data = data = project(self.root, controls, extra)
+        self.data = data = project(self.root, controls, extra, column_count=column_count)
         self.form = f"Document.{data['doc']}.Form.{data['form']}"
         self.path = f"{data['main']}.{data['attr']}"
 
@@ -32,6 +32,29 @@ class McpFormKinds(McpArea):
         self.assertNotIn("error", result)
         self.assertNotIn("refused", result)
         return result
+
+    def test_brief_snapshot_keeps_the_entire_tree(self):
+        self.fixture(column_count=17)
+        self.attach("configuration", self.root)
+        full = self.request(SNAPSHOT)
+        brief = self.request(SNAPSHOT, brief=True)
+
+        def tree(item):
+            return (item["ref"], item["name"], item["kind"], item["data"], item.get("barRef"),
+                    list(map(tree, item["children"])), list(map(tree, item["bar"])))
+
+        self.assertEqual(tree(brief), tree(full))
+        for key in ("revision", "moduleRevision", "mainAttribute", "commands", "buttons"):
+            self.assertEqual(brief[key], full[key])
+        for key in ("dataPaths", "eventTypes", "events", "eventTargets", "formFieldKinds"):
+            self.assertIn(key, full)
+            self.assertNotIn(key, brief)
+        self.assertEqual(full, self.request(SNAPSHOT, brief=False))
+        small, large = (len(json.dumps(s, ensure_ascii=False, separators=(",", ":"))) for s in (brief, full))
+        self.assertLess(small, 5000)
+        self.assertLess(small * 4, large)
+        error = self.ask(SNAPSHOT, self.root.name, formPath=self.form, brief=True, listReference="Список.Ref")
+        self.assertIn("listReference", error["error"])
 
     def test_form_kind_and_path(self):
         self.attach("configuration", self.root)
@@ -102,6 +125,8 @@ class McpFormKinds(McpArea):
         bar = self.request(PROPS, refs=[state["barRef"]], revision=state["revision"])
         self.assertEqual([p["key"] for p in bar["properties"]], ["DisplayImportance", "Autofill", "HorizontalAlign"])
         column = state["children"][0]["SearchStringAddition"]
+        brief = self.request(SNAPSHOT, brief=True)
+        self.assertEqual(brief["children"][0]["SearchStringAddition"], {"ref": column["ref"]})
         args = dict(refs=[column["ref"]], revision=state["revision"])
         props = {p["key"]: p for p in self.request(PROPS, **args)["properties"]}
         self.assertNotIn("AdditionSource", props)
