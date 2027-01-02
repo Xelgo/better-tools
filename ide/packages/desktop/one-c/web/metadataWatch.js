@@ -101,11 +101,11 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
   const skipped = !t.dirty && t.formTab?.skippedWarning;
   const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
   let changed;
-  t.mergingDraft = merged;
+  t.applyingMcp = agent;
   try {
     changed = window.reloadText(t, text, agent || replaced, replaced);
   } finally {
-    delete t.mergingDraft;
+    delete t.applyingMcp;
   }
   if (warning) t.borrowWarning = warning;
   if (skipped) t.formTab.skippedWarning = skipped;

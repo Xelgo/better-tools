@@ -504,6 +504,67 @@ class OutsideChanges(Browser):
             page.evaluate("pendingChecks[0]()")
             self.assertEqual(page.evaluate("messages()"), ["final draft"])
 
+    def test_clean_tab_keeps_markers_until_current_check_recovers(self):
+        with self.session() as page:
+            page.evaluate("""() => {
+                bslContext.ensureStarted = async () => "ready";
+                window.messages = () => monaco.editor.getModelMarkers({resource:active.model.uri}).map(m => m.message);
+                window.pendingChecks = [];
+                bslContext.rpc = async ({action, path, text, force}) => {
+                    if (action !== "diagnostic" || path !== %r) return {items: [], paths: []};
+                    const message = text.includes("Final") ? "final" : text.includes("First") ? "first" : "original";
+                    if (message !== "original") {
+                        const gate = Promise.withResolvers();
+                        pendingChecks.push({message, force, finish: gate.resolve});
+                        if (!await gate.promise) return {};
+                    }
+                    return {paths: [], items: [{code:"ParseError", severity:1, message,
+                        range:{start:{line:0,character:0},end:{line:0,character:1}}}]};
+                };
+            }""" % COMMON)
+            open_module(page, COMMON)
+            page.wait_for_function("messages().includes('original')")
+            for index, name in enumerate(("First", "Final"), 1):
+                page.evaluate("""name => reloadModule(active, {text:active.savedText.replace(/Проба20|First/, name),
+                    support:active.support, revision:name, moduleEvents:active.moduleEvents}, {agent:true})""", name)
+                page.wait_for_function("n => pendingChecks.length === n", arg=index)
+                self.assertFalse(page.evaluate("active.dirty"))
+                self.assertEqual(page.evaluate("messages()"), ["original"])
+            page.evaluate("pendingChecks[1].finish(false)")
+            page.wait_for_function("pendingChecks.length === 3")
+            self.assertEqual(page.evaluate("messages()"), ["original"])
+            self.assertEqual(page.evaluate("pendingChecks.map(c => c.message)"), ["first", "final", "final"])
+            self.assertTrue(page.evaluate("pendingChecks[2].force"))
+            page.evaluate("pendingChecks[2].finish(true)")
+            page.wait_for_function("messages().includes('final')")
+            page.evaluate("pendingChecks[0].finish(true)")
+            self.assertEqual(page.evaluate("messages()"), ["final"])
+
+    def test_one_failed_service_reply_rechecks_unchanged_text(self):
+        requests = []
+
+        def service(route):
+            body = route.request.post_data_json
+            if body["action"] == "status":
+                route.fulfill(json=dict(state="ready", diagnostics=True))
+            elif body["action"] == "diagnostic" and body["path"] == COMMON:
+                requests.append(body)
+                if len(requests) == 1:
+                    route.fulfill(json=dict(state="failed"))
+                else:
+                    route.fulfill(json=dict(items=[dict(code="ParseError", severity=1, message="recovered", range=dict(
+                        start=dict(line=0, character=0), end=dict(line=0, character=1)))]))
+            else:
+                route.fulfill(json={})
+
+        with self.session(route=("**/api/bsl", service)) as page:
+            open_module(page, COMMON)
+            page.wait_for_function("""monaco.editor.getModelMarkers({resource:active.model.uri})
+                .some(m => m.message === 'recovered')""")
+            self.assertEqual([r["text"] for r in requests], [MODULE, MODULE])
+            self.assertTrue(requests[1]["force"])
+            expect(page.locator("#bslStatus")).to_have_attribute("data-state", "ready")
+
     def test_draft_baseline_and_reset(self):
         with self.session() as page:
             page.evaluate("""() => {
