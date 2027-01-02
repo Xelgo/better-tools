@@ -230,7 +230,7 @@ window.keyLayout = (() => {
     }, { signal: controller.signal });
   }
 
-  /** `panel` is the id of the detached panel that the window shows. */
+  /** `panel` identifies the detached window for menu commands. */
   function install(win, panel) {
     const useWebKit = webKit();
     const mac = /Mac/.test(navigator.platform);
