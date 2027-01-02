@@ -403,13 +403,12 @@ window.debugTools = (() => {
   /** Agents and other windows work with the same points through the reader. */
   function syncPoints({ revision, edits } = {}) {
     const before = seen;
-    if (!(revision > before)) return reading;
+    if (!(revision > before)) return;
     const news = edits.slice(before - revision);
     if (news.some(({ by }) => by !== page)) sent = "";
     seen = revision;
     try {
       reading = Promise.all([reading, tracker.merge(news, page)]).then(() => undefined).catch(fail);
-      return reading;
     } catch (error) {
       seen = before;
       fail(error);
@@ -853,7 +852,7 @@ window.debugTools = (() => {
   return {
     init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated, externalUpdated,
     attach: tracker.attach, saved: tracker.saved, replaced: tracker.replaced, sourcesChanged: tracker.sourcesChanged,
-    syncPoints, pointsSeen: () => seen ?? "", flushed: () => saving,
+    syncPoints, pointsRead: () => reading, pointsSeen: () => seen ?? "", flushed: () => saving,
     pausedAt: tab => !!stop() && tab === active && tab.path === current()?.path && moduleReady(),
     hoverValue: debuggerValues.hoverValue,
     connected: () => !!state.session,

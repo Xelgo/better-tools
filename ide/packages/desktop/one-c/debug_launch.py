@@ -49,13 +49,22 @@ class Launch:
         self.revision = ws.state["revision"]
         self.ready = Event()
         self.done = Event()
+        self.stopping = False
+        self.skip_update = body.get("skipUpdate") is True
         self.session = self.chain = None
         self.deadline = monotonic() + 30
         if not self.owner or not server.mcp_enabled:
             raise ValueError(tr("Подключитесь к MCP рабочей области и повторите debug_start."))
         permission(ws)
-        available(ws)
+        if self.skip_update and body.get("confirm") is not True:
+            raise ValueError(tr("Для запуска без обновления базы получите согласие пользователя и передайте confirm=true."))
         previous = server.debug_launch
+        if previous and previous.stopping and not previous.done.is_set():
+            raise ValueError(tr("Отладка завершается. Дождитесь завершения и повторите debug_start."))
+        if (previous and previous.done.is_set() and previous.session and previous.session is ws.platform.debug_session
+                and previous.result["state"] == "error" and previous.session.active()):
+            raise ValueError(previous.result["error"])
+        available(ws)
         if previous and not previous.done.is_set():
             raise ValueError(tr("Отладка уже запускается. Вызовите debug_read с waitSeconds."))
         project = ws.require(ws.state["projects"], self.project)
@@ -69,7 +78,7 @@ class Launch:
                    base={k: base.get(k) for k in ("kind", "useStandalone", "keepConnection")})
         self.result = dict(state="starting", operationId=self.id, applicationId=key, connected=False,
                            next="debug_read", message=tr("Ожидание ответа окна IDE"))
-        self.window = self.windows.debug(app=app, operationId=self.id, revision=self.revision)
+        self.window = self.windows.debug(app=app, operationId=self.id, revision=self.revision, skipUpdate=self.skip_update)
         if not self.window:
             raise ValueError(no_window())
 
@@ -80,8 +89,6 @@ class Launch:
     def finish(self, state, message="", next_call="debug_start"):
         if self.done.is_set():
             return
-        if self.session:
-            self.session.close()
         if message:
             try:
                 message = client_auth.redact(self.app["base"], message)
@@ -95,12 +102,29 @@ class Launch:
 
     def stop(self):
         with self.workspace.guard:
+            if self.done.is_set():
+                return self.result
             worker = self.workspace.platform
             if not self.ready.is_set() and self.chain == worker.chain_id and worker.busy() and worker.active:
                 with suppress(ValueError):  # The check may already have committed its result.
                     worker.stop_operation(worker.active.token)
-            self.finish("ended")
-            return self.result
+            if not self.session:
+                self.finish("ended")
+                return self.result
+            closing = self.stopping
+            self.stopping = True
+        # The owner, the stream and service shutdown can all request the same stop.
+        if closing:
+            self.done.wait()
+        else:
+            error = ""
+            try:
+                self.session.close()
+            except (ValueError, OSError):
+                error = tr("Не удалось завершить клиент 1С. Закройте его вручную и повторите debug_start.")
+            finally:
+                self.finish("error" if error else "ended", error)
+        return self.result
 
     def check_progress(self):
         if not self.chain or self.ready.is_set():
@@ -114,7 +138,7 @@ class Launch:
             self.result = dict(self.result, state="checking", message=job["message"])
         elif job["state"] != "done" or "debugReason" not in job:
             self.finish("error", job.get("platformDetails") or job.get("message") or changed())
-        elif job["debugReason"]:
+        elif job["debugReason"] and not self.skip_update:
             self.finish("updateRequired", job["debugReason"], "update_database")
 
     def submit(self, body):
@@ -163,7 +187,7 @@ class Launch:
             handler.start_stream()
             handler.wfile.write((json.dumps(self.result) + "\n").encode())
             while not self.done.wait(0.2):
-                if handler.gone() or self.window not in self.windows.windows:
+                if handler.gone():
                     break
                 if self.session:
                     if not self.session.active():
@@ -171,7 +195,7 @@ class Launch:
                 else:
                     with self.workspace.guard:
                         self.check_progress()
-                        if not self.ready.is_set() and monotonic() >= self.deadline:
+                        if not self.ready.is_set() and (self.window not in self.windows.windows or monotonic() >= self.deadline):
                             self.finish("error", no_window())
         finally:
             self.stop()

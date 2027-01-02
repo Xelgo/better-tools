@@ -44,8 +44,11 @@ import {
 
 const guides = new Map();
 const metadataOnly = process.argv[4] === "--proxy-metadata";
+const sharedAdapter = process.argv[4] === "--proxy-full";
 const server = new McpServer({ name: "better-tools-1c", version: "1.0.0" }, metadataOnly ? {} : {
-  instructions: "Для отладки поставьте точки через debug_breakpoints. Проверьте сеанс через debug_read. Если сеанса нет, вызовите debug_start. Ждите остановки через debug_read с operationId и waitSeconds=20. Для шага или продолжения передайте stopId в debug_control. Завершите свой запуск через debug_stop. Не отключайте чужой сеанс и не обновляйте базу без поручения пользователя.",
+  instructions: sharedAdapter
+    ? "HTTPS-прокси не различает агентов. Запуск и завершение через debug_start и debug_stop доступны только по отдельному подключению stdio."
+    : "Для отладки поставьте точки через debug_breakpoints. Проверьте сеанс через debug_read. Если сеанса нет, вызовите debug_start. Ждите остановки через debug_read с operationId и waitSeconds=20. Для шага или продолжения передайте stopId в debug_control. Завершите свой запуск через debug_stop. Не отключайте чужой сеанс и не обновляйте базу без поручения пользователя.",
 });
 const metadataTools = new Set([
   "get_current_workspace", "list_projects", "get_metadata_catalog", "get_metadata_objects",
@@ -54,6 +57,8 @@ const metadataTools = new Set([
 // findScope checks projectName: mainProject, metadataProject or changedProject. With false the tool does it itself.
 function tool(name, description, schema, fn, findScope = mainProject, annotations) {
   if (metadataOnly && !metadataTools.has(name)) return;
+  // Remote callers share a single stdio owner. The proxy supplies no agent identity.
+  if (sharedAdapter && (name === "debug_start" || name === "debug_stop")) return;
   const createsProject = ["create_external_folder", "create_external_member", "create_extension_project", "import_infobase"].includes(name);
   const inputSchema = z.strictObject({
     ...(createsProject ? {
@@ -606,8 +611,12 @@ const waitSeconds = z.int().min(0).max(30);
 const operationId = z.string().min(1);
 tool(
   "debug_start",
-  'Запустить отладку в открытой IDE с профилем F5. В стартере нужно разрешение "Разрешить агентам MCP запускать отладку". По умолчанию используется основное приложение проекта. Точки ставьте заранее через debug_breakpoints. Передайте operationId в debug_read с waitSeconds=20. При updateRequired согласуйте update_database с пользователем, дождитесь обновления и повторите debug_start. В конце вызовите debug_stop.',
-  { projectName: z.string(), applicationId: z.string().min(1).optional().describe("Из list_projects") },
+  'Запустить отладку в открытой IDE с профилем F5. В стартере нужно разрешение "Разрешить агентам MCP запускать отладку". По умолчанию используется основное приложение проекта. Точки ставьте заранее через debug_breakpoints. Попросите пользователя выполнить нужное действие в 1С. Передайте operationId в debug_read с waitSeconds=20. При updateRequired согласуйте с пользователем обновление через update_database или запуск без обновления. В конце вызовите debug_stop. При разрыве подключения или перезапуске процесса MCP IDE закрывает клиент 1С.',
+  {
+    projectName: z.string(), applicationId: z.string().min(1).optional().describe("Из list_projects"),
+    skipUpdate: z.boolean().optional().describe('Как "Запустить без обновления" в IDE. Код в базе может отличаться от исходников. Требует confirm=true.'),
+    confirm: z.boolean().optional().describe("Пользователь согласился запустить отладку без обновления базы."),
+  },
   (args) => debug(api, "start", args),
   false,
 );

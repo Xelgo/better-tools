@@ -58,6 +58,12 @@ try {
   const names = (await client.listTools()).tools.map(t => t.name);
   assert.equal(names.includes('set_configuration_properties'), full);
   assert.equal(names.includes('edit_module_source'), full);
+  assert.equal(names.includes('debug_read'), full);
+  for (const name of ['debug_start', 'debug_stop']) {
+    assert(!names.includes(name));
+    const denied = await client.callTool({name, arguments:{projectName:project}}).catch(() => ({isError:true}));
+    assert(denied.isError);
+  }
   if (!full) {
     const denied = await client.callTool({name:'list_workspaces', arguments:{}}).catch(() => ({isError:true}));
     assert(denied.isError);

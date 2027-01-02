@@ -95,8 +95,8 @@ def request(workspace, body, launch=None):
         return control(workspace, session, body, deadline)
     if not overview:
         return inspect(workspace, session, body)
-    session.wait_stop(set(), deadline - monotonic())
-    result = state(workspace, session, targets=True)
+    error = session.wait_stop(set(), deadline - monotonic(), body.get("owner"))
+    result = state(workspace, session, targets=True, error=error)
     if launch and launch.session is session and launch.owner == body.get("owner"):
         if not result["connected"]:
             return launch.stop()
@@ -141,14 +141,15 @@ def place(workspace, session, frames, index):
     return result
 
 
-def state(workspace, session, known=(), targets=False):
+def state(workspace, session, known=(), targets=False, *, error=None):
     with session.lock:
         if not session.active():
             return dict(connected=False, next=START)
         found = dict(session.targets)
         connected = set(session.connected)
         paused = [(uid, dict(stop)) for uid, stop in session.stops.items()]
-        error = session.listener_error or session.monitor_error or session.error
+        if error is None:
+            error = session.listener_error or session.monitor_error or session.error
     # Files are read without the lock of the session: the workspace has a lock of its own.
     paused.sort(key=lambda row: row[1]["id"] in known)
     stops = []
@@ -201,10 +202,10 @@ def control(workspace, session, body, deadline):
         try:
             session.command(dict(op=STEPS[body["do"]], agent=True, session=session.http.uid, target=uid,
                                  stop=stop["id"], version=session.version))
-            session.wait_stop(known, deadline - monotonic())
+            error = session.wait_stop(known, deadline - monotonic(), body.get("owner"))
         finally:
             session.quiet.discard(uid)
-    return state(workspace, session, known)
+    return state(workspace, session, known, error=error)
 
 
 def inspect(workspace, session, body):

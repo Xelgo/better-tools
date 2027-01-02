@@ -202,7 +202,11 @@ def settings_db(home):
                    "threads INTEGER NOT NULL CHECK(threads BETWEEN 1 AND 32))")
         db.execute("CREATE TABLE IF NOT EXISTS persistent_connections (workspace TEXT PRIMARY KEY)")
         db.execute("CREATE TABLE IF NOT EXISTS designer_password_args (workspace TEXT PRIMARY KEY)")
-        db.execute("CREATE TABLE IF NOT EXISTS mcp_permissions (workspace TEXT, action TEXT, PRIMARY KEY(workspace, action))")
+        db.execute("CREATE TABLE IF NOT EXISTS mcp_permissions (workspace TEXT, action TEXT, "
+                   "allowed INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(workspace, action))")
+        # In the original table every existing row was an explicit grant.
+        if not db.execute("SELECT 1 FROM pragma_table_info('mcp_permissions') WHERE name = 'allowed'").fetchone():
+            db.execute("ALTER TABLE mcp_permissions ADD COLUMN allowed INTEGER NOT NULL DEFAULT 1")
         yield db
 
 
@@ -240,8 +244,9 @@ def keep_main_connection(home, root):
         return bool(db.execute("SELECT 1 FROM persistent_connections WHERE workspace = ?", (root_key(root),)).fetchone())
 
 
-def allowed(db, key, action):
-    return db.execute("SELECT 1 FROM mcp_permissions WHERE workspace = ? AND action = ?", (key, action)).fetchone() is not None
+def allowed(db, key, action, default=False):
+    row = db.execute("SELECT allowed FROM mcp_permissions WHERE workspace = ? AND action = ?", (key, action)).fetchone()
+    return row == (1,) if row else default
 
 
 def settings(root, port=None, enabled=None, *, hash_threads=None, designer_password_in_args=None, forget=False, create=False):

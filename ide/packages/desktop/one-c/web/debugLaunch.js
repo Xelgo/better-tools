@@ -22,7 +22,8 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
     if (operationId && command === "debug") {
       const seen = debugTools.pointsSeen();
       const news = await post({ op: "launch", operationId, command: "points", seen }, "debug");
-      await debugTools.syncPoints(news);
+      debugTools.syncPoints(news);
+      await debugTools.pointsRead();
       if (pending || !valid(request)) throw Error(tr("Приложение или сеанс изменились. Повторите запуск отладки."));
     }
     let params = {};
@@ -132,20 +133,20 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
       status(tr("Закройте диалог и повторите запуск отладки."), true);
       return;
     }
-    if (job.debugReason || unsaved(request.app)) {
+    if (!request.skipUpdate && (job.debugReason || unsaved(request.app))) {
       offer(request, job.debugReason || tr("В проекте есть несохранённые изменения."));
     } else {
       submit(request, "debug").catch(error => failed(request, error));
     }
   }
 
-  function start(app, operationId, expected = revision()) {
+  function start(app, operationId, expected = revision(), skipUpdate = false) {
     if (pending || debugTools.connected() || expected !== revision()) {
       if (operationId) return failed({ operationId }, Error(tr("Приложение или сеанс изменились. Повторите запуск отладки.")));
       return;
     }
     const profile = ideSettings.profile();
-    const request = { app, revision: expected, profile, operationId };
+    const request = { app, revision: expected, profile, operationId, skipUpdate };
     if (profile?.client === "attach") return submit(request, "debug").catch(error => failed(request, error));
     if (app.base.kind === "server" && !(app.base.useStandalone && app.base.keepConnection) && !profile?.url) {
       if (operationId) return failed(request, Error(tr("Укажите сервер отладки в конфигурации запуска.")));
@@ -153,10 +154,20 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
       $("wsError").textContent = tr("Укажите сервер отладки в конфигурации запуска.");
       return;
     }
-    if (unsaved(app)) return offer(request, tr("В проекте есть несохранённые изменения."));
+    if (!skipUpdate && unsaved(app)) return offer(request, tr("В проекте есть несохранённые изменения."));
     submit(request, "debugCheck").catch(error => failed(request, error));
   }
 
-  window.launchAgentDebug = ({ app, operationId, revision }) => start(app, operationId, revision);
+  window.launchAgentDebug = async ({ app, operationId, revision, skipUpdate }) => {
+    // The service can finish debugCheck or update_database before the next progress poll.
+    if (pending?.chain || busy(app)) {
+      try {
+        progress(await api("progress"));
+      } catch (error) {
+        return failed({ operationId }, error);
+      }
+    }
+    return start(app, operationId, revision, skipUpdate);
+  };
   return { start, external, observe };
 };

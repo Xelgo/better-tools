@@ -81,6 +81,7 @@ class DebugSession:
         self.error = ""
         self.monitor_error = ""
         self.listener_error = ""
+        self.reported = {"listener": {}, "monitor": {}, "runtime": {}}
         self.measure_id = ""
         self.measure_error = ""
         self.recording = False
@@ -245,6 +246,7 @@ class DebugSession:
                         self.refresh_stops()
                         self.recheck_stops = False
                     self.monitor_error = ""
+                    self.reported["monitor"].clear()
             except ValueError as exc:
                 with self.lock:
                     self.monitor_error = error_text(exc)
@@ -269,6 +271,8 @@ class DebugSession:
                     self.failures.clear()
                     for event in reply.findall("result"):
                         self.event(event)
+                    if not self.listener_error:
+                        self.reported["listener"].clear()
                 if not len(reply):
                     self.done.wait(0.08)
             except (ValueError, OSError, AttributeError, KeyError, ArithmeticError) as exc:
@@ -356,6 +360,8 @@ class DebugSession:
                 self.stops[uid]["error"] = message
             else:
                 self.error = message
+                # Two runtime exceptions can have exactly the same text.
+                self.reported["runtime"].clear()
                 self.calculated.notify_all()
 
     def measure(self, enable):
@@ -454,16 +460,25 @@ class DebugSession:
         finally:
             self.pending.pop(ticket)
 
-    def wait_stop(self, known, seconds):
-        """Wait for a new stop, a live error or the end of the session. The lock is free meanwhile."""
+    def wait_stop(self, known, seconds, reader=None):
+        """Deliver each error once per MCP connection. The window keeps its own status."""
+        def unread():
+            for source, error in (("listener", self.listener_error), ("monitor", self.monitor_error), ("runtime", self.error)):
+                if error and error is not CURSOR_INTERRUPTED and self.reported[source].get(reader) != error:
+                    return source, error
+
         with self.lock:
-            # After reconnection the window keeps the cancelled cursor notice until the next stop.
             self.calculated.wait_for(
-                lambda: self.done.is_set() or self.listener_error or self.monitor_error
-                or (self.error and self.error is not CURSOR_INTERRUPTED)
+                lambda: self.done.is_set() or unread()
                 or any(stop["id"] not in known for stop in self.stops.values()),
                 timeout=max(0, seconds),
             )
+            pending = unread()
+            if pending:
+                source, error = pending
+                self.reported[source][reader] = error
+                return error
+            return ""
 
     def command(self, body):
         with self.lock:

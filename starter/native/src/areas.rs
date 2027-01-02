@@ -243,10 +243,21 @@ fn change<T>(home: &Path, work: impl FnOnce(&Transaction) -> Result<T>) -> Resul
             "hash_settings (workspace TEXT PRIMARY KEY, threads INTEGER NOT NULL CHECK(threads BETWEEN 1 AND 32))",
             "persistent_connections (workspace TEXT PRIMARY KEY)",
             "designer_password_args (workspace TEXT PRIMARY KEY)",
-            "mcp_permissions (workspace TEXT, action TEXT, PRIMARY KEY(workspace, action))",
+            "mcp_permissions (workspace TEXT, action TEXT, allowed INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(workspace, action))",
             "settings (workspace TEXT PRIMARY KEY, port INTEGER UNIQUE NOT NULL, enabled INTEGER NOT NULL)",
         ] {
             db.execute(&format!("CREATE TABLE IF NOT EXISTS {table}"), [])?;
+        }
+        let has_value: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('mcp_permissions') WHERE name = 'allowed')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_value {
+            db.execute(
+                "ALTER TABLE mcp_permissions ADD COLUMN allowed INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
         }
         let result = work(&db)?;
         db.commit()?;
@@ -308,7 +319,7 @@ fn free_port(db: &Transaction, port: Option<i64>) -> Result<i64> {
     bail!(tr!("Не удалось подобрать свободный порт MCP. Укажите порт вручную."))
 }
 
-fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
+fn save(home: &Path, root: &Path, options: &Options, create: bool) -> Result<Value> {
     #[cfg(target_os = "macos")]
     let root = &crate::mac_path::workspace(home, root.to_path_buf());
     let key = resolved_key(root)?;
@@ -366,16 +377,18 @@ fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
             };
             db.execute(sql, [&key])?;
         }
+        if create {
+            db.execute("DELETE FROM mcp_permissions WHERE workspace = ?", [&key])?;
+        }
         if let Some(allowed) = options.debug_start {
-            let sql = if allowed {
-                "INSERT OR IGNORE INTO mcp_permissions VALUES (?, 'debugStart')"
-            } else {
-                "DELETE FROM mcp_permissions WHERE workspace = ? AND action = 'debugStart'"
-            };
-            db.execute(sql, [&key])?;
+            db.execute(
+                "INSERT INTO mcp_permissions (workspace, action, allowed) VALUES (?, 'debugStart', ?) \
+                 ON CONFLICT(workspace, action) DO UPDATE SET allowed=excluded.allowed",
+                (&key, allowed),
+            )?;
         }
         let debug: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM mcp_permissions WHERE workspace = ? AND action = 'debugStart')",
+            "SELECT EXISTS(SELECT 1 FROM mcp_permissions WHERE workspace = ? AND action = 'debugStart' AND allowed = 1)",
             [&key],
             |row| row.get(0),
         )?;
@@ -396,7 +409,7 @@ pub fn existing(root: &Path) -> Result<PathBuf> {
 }
 
 pub fn settings(home: &Path, root: &Path, options: &Options) -> Result<Value> {
-    save(home, &existing(root)?, options)
+    save(home, &existing(root)?, options, false)
 }
 
 fn folder_error(path: &Path, kind: io::ErrorKind) -> String {
@@ -479,10 +492,9 @@ pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {
     // A previous workspace at this path may have allowed plaintext passwords.
     let options = Options {
         designer_password_in_args: Some(options.designer_password_in_args.unwrap_or(false)),
-        debug_start: Some(options.debug_start.unwrap_or(false)),
         ..*options
     };
-    save(home, &root, &options).inspect_err(|_| {
+    save(home, &root, &options, true).inspect_err(|_| {
         let _ = fs::remove_dir(&root);
     })
 }
