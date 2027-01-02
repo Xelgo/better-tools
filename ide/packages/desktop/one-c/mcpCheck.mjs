@@ -114,7 +114,8 @@ async function checkFile(api, path, project, { modulePath, includeAll = true, of
   if (write) {
     for (const row of rows) if (write.changed(row.line)) row.changed = true;
   }
-  const priority = (row) => (row.changed ? 0 : 2) + (row.severity === "error" ? 0 : 1);
+  // An error elsewhere can come from this very write, so hints on the changed lines must not push it out.
+  const priority = (row) => (row.severity === "error" ? 0 : 2) + (row.changed ? 0 : 1);
   const shown = rows
     .filter((row) => includeAll || ["error", "warning"].includes(row.severity))
     .sort((a, b) => (write && priority(a) - priority(b)) || a.line - b.line || a.column - b.column);

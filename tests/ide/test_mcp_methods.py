@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import test_mcp_modules
+import module_methods
 from test_mcp_modules import COMMON, EMPTY, PURPOSE, McpArea, app, descriptor, method, write
 from check_metadata_scenarios import APP, MCP
 
@@ -89,7 +90,7 @@ class McpMethods(McpArea):
     def test_filter_before_parsing(self):
         write(self.main, ".metadata/Hidden.bsl", method("ПечатьСписка"))
         write(self.main, OTHER, method("Вызвать", '    ПечатьСписка();\n'))
-        with patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
+        with patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
             hit, = self.ask(SEARCH, self.main.name, query="печатьсписка")["results"]
         self.assertEqual(hit["modulePath"], COMMON)
         parse.assert_called_once_with(self.text(self.main))
@@ -136,7 +137,7 @@ class McpMethods(McpArea):
         args = dict(query="Печать")
         handler = Mock()
         handler.server.workspace = self.ws
-        with patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
+        with patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
             handler.gone.side_effect = lambda: parse.called
             body = dict(args, action="search", path="Configuration.xml")
             self.assertIsNone(app.mcp_methods.request(handler, body))
@@ -157,7 +158,7 @@ class McpMethods(McpArea):
 
     def test_page_reuses_only_unchanged_matches(self):
         args = dict(MAIN, query="Печать", limit=1)
-        with patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
+        with patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
             first, second = self.call((SEARCH, args), (SEARCH, dict(args, offset=1)))
             self.assertEqual(parse.call_count, 2)
             self.assertEqual(second["results"][0]["modulePath"], OTHER)
@@ -178,7 +179,7 @@ class McpMethods(McpArea):
             self.assertEqual(page["total"], 2)
             self.assertEqual(page["results"][0]["name"], "ПечатьСписка")
             app.mcp_methods.search(dump, (), args)
-        with patch("mcp_methods.monotonic", return_value=31), patch("mcp_methods.Module", wraps=app.module_methods.Module) as parse:
+        with patch("mcp_methods.monotonic", return_value=31), patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
             app.mcp_methods.search(dump, (), dict(args, offset=1))
             self.assertEqual(parse.call_count, 2)
 

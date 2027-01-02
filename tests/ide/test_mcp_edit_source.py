@@ -322,7 +322,7 @@ class EditModuleSource(McpArea):
             self.assertEqual((check["total"], check["shown"], len(check["diagnostics"])), (153, 100, 100))
             self.assertNotIn("nextOffset", check)
             self.assertEqual([(d["line"], d.get("changed")) for d in check["diagnostics"][:4]],
-                             [(2501, True), (2500, True), (2001, None), (1, None)])
+                             [(2501, True), (2001, None), (2500, True), (1, None)])
             page = self.mcp.call("check_module", **self.address)
             self.assertEqual(page["nextOffset"], 100)
             self.assertEqual([d["line"] for d in page["diagnostics"]], list(range(1, 101)))
