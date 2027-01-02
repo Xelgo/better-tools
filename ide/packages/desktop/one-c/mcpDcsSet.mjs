@@ -213,7 +213,8 @@ export function addDataParameter(schema, entry, given) {
   const { parameter, value, use = true, userSetting } = only(given, ["parameter", "value", "use", "userSetting"], "param");
   const { el, parent, node } = ownerOf(entry);
   if (node !== "root") throw Error("Параметры данных задаются в корне варианта, например variant:0/s|dataParameters.");
-  if (typeof parameter !== "string" || !parameter || entry.model.parameters.filter((p) => p.name === parameter).length !== 1)
+  const matches = entry.model.parameters.filter((p) => p.name === parameter);
+  if (typeof parameter !== "string" || !parameter || matches.length !== 1)
     throw Error("Укажите parameter из параметров схемы: " + (entry.model.parameters.map((p) => p.name).join(", ") || "нет параметров") + ".");
   if (value === undefined || typeof use !== "boolean") throw Error("Передайте value и при необходимости use (true или false).");
   const items = childrenOf(el, "item");
@@ -244,6 +245,11 @@ export function addDataParameter(schema, entry, given) {
   confirm(added, "use", use);
   after = set(after, id, "value", value).schema;
   if (userSetting !== undefined) after = set(after, id, "userSetting", userSetting).schema;
+  if (userSetting?.include === true && matches[0].restricted)
+    return { schema: after, id, warning: {
+      message: `Параметр "${parameter}" добавлен в вариант, но скрыт от пользователя из-за useRestriction=true. Чтобы снять ограничение для всей схемы, передайте fix в operations инструмента edit_dcs.`,
+      fix: { op: "set", id: matches[0].id, prop: "useRestriction", value: false },
+    } };
   return { schema: after, id };
 }
 

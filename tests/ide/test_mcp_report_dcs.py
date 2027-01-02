@@ -110,6 +110,26 @@ class ReportDcs(McpArea):
         self.refused("modify_metadata", "Выберите", **assign(""))
         self.refused("create_metadata", "Выберите", **template(SCHEMA + "2", setAsDefault=True))
 
+    def test_schema_errors_before_first_write(self):
+        self.call_tool("create_metadata", **template())
+        first = dict(action="create", fqn="Report.Другой")
+        report = "Report.Нет"
+        change = assign(report + ".Template.Схема", report)
+        message = self.refused("apply_metadata_changes", "Операция 2", operations=[
+            first, dict(change, action="modify")])
+        self.assertIn(report, message)
+        self.assertIn("get_metadata_objects", message)
+        message = self.refused("apply_metadata_changes", "Операция 2", operations=[
+            first, dict(action="modify", fqn=SCHEMA, setAsDefault=True)])
+        for part in (SCHEMA, "modify_metadata", MAIN):
+            self.assertIn(part, message)
+        for message in (
+            self.refused("create_metadata", MAIN, **change),
+            self.refused("apply_metadata_changes", "Операция 2", operations=[first, dict(change, action="create")]),
+        ):
+            for part in (report, MAIN, "макет СКД", "setAsDefault=true"):
+                self.assertIn(part, message)
+
     def test_batch_and_warning(self):
         def findings():
             result = self.call_tool("check_object", fqn=REPORT)

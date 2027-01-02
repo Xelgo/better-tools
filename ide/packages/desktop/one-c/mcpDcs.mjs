@@ -317,6 +317,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
   let schema = open(doc.schema);
   const before = new Map(queriesOf(schema).map((q) => [q.id, q.text])),
     ids = [],
+    warnings = [],
     autofill = [],
     also = [];
   operations.forEach((operation, i) => {
@@ -324,6 +325,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
       const result = apply(schema, operation);
       schema = result.schema;
       ids.push(result.id);
+      if (result.warning) warnings.push({ operation: i + 1, ...result.warning });
       if (result.also?.length) also.push({ operation: i + 1, elements: result.also });
       if (result.autofill) autofill.push(result.autofill);
     } catch (error) {
@@ -341,6 +343,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
     changed: saved.revision !== doc.revision,
     ...(saved.externalBuild && { build: saved.externalBuild }),
     ids,
+    ...(warnings.length && { warnings }),
     ...(also.length && { also }),
     ...(queries.length && { queries }),
     ...(autofill.length && { autofill }),

@@ -460,6 +460,59 @@ class McpDcs(unittest.TestCase):
         self.assertEqual((answer["autofill"][0]["added"], answer["autofill"][0]["parameters"]), (["Цена"], ["Склад"]))
         self.assertIn("param:Склад", [row["id"] for row in self.read()["items"]])
 
+    def test_autofill_parameter_visibility(self):
+        self.serve()
+        query = "ВЫБРАТЬ П.Товар, П.Сумма ИЗ РегистрНакопления.Продажи КАК П ГДЕ П.Склад = &Склад"
+        target = "variant:0/s|dataParameters"
+        add = dict(op="add", what="param", id=target,
+                   value=dict(parameter="Склад", value=None, userSetting=dict(include=True)))
+        answer = self.edit(dict(op="set", id="set:Продажи", prop="query", value=query),
+                           dict(op="autofill", id="set:Продажи"), add)
+        warning, = answer["warnings"]
+        self.assertEqual(warning["operation"], 3)
+        self.assertIn("Склад", warning["message"])
+        self.assertIn("useRestriction=true", warning["message"])
+        self.assertEqual(warning["fix"], dict(op="set", id="param:Склад", prop="useRestriction", value=False))
+        self.assertTrue(self.read(id="param:Склад")["props"]["useRestriction"])
+        self.assertTrue(self.read(id=target + ":0")["props"]["userSetting"]["include"])
+        hidden = dict(add, id="variant:1/s|dataParameters", value=dict(parameter="Склад", value=None))
+        self.assertNotIn("warnings", self.edit(hidden))
+        self.edit(warning["fix"])
+        self.assertFalse(self.read(id="param:Склад")["props"]["useRestriction"])
+        self.assertTrue(self.read(id=target + ":0")["props"]["userSetting"]["include"])
+
+    def test_nested_parameter_value_list(self):
+        self.serve()
+        nested = """
+    <nestedSchema>
+        <name>Детали</name>
+        <schema>
+            <parameter>
+                <name>Период</name>
+                <valueType><v8:Type>xs:boolean</v8:Type></valueType>
+                <value xsi:nil="true"/>
+                <useRestriction>true</useRestriction>
+                <valueListAllowed>true</valueListAllowed>
+            </parameter>
+            <settingsVariant>
+                <dcsset:name>Вариант</dcsset:name>
+                <dcsset:settings/>
+            </settingsVariant>
+        </schema>
+    </nestedSchema>"""
+        self.put(INTERVAL, INTERVAL + nested)
+        target = "variant:Детали/0/s|dataParameters"
+        add = dict(op="add", what="param", id=target)
+        self.refused("не подходит к типу Булево", dict(add, value=dict(parameter="Период", value=date("2026-12-31"))))
+        values = [True, False]
+        saved = self.edit(dict(add, value=dict(parameter="Период", value=values, userSetting=dict(include=True))))
+        warning, = saved["warnings"]
+        self.assertEqual(warning["fix"]["id"], "param:Детали/Период")
+        self.edit(warning["fix"])
+        self.assertFalse(self.read(id="param:Детали/Период")["props"]["useRestriction"])
+        self.assertEqual(self.read(id=target + ":0")["props"]["value"], values)
+        self.assertIn(packed(PERIOD)[3:], self.file.read_bytes())
+
     def test_long_query(self):
         self.serve()
         lines = "".join(f'\tТ.Поле{i} КАК Поле{i}, // "<{i}>" & 📦\n' for i in range(7000))
@@ -554,6 +607,7 @@ class McpDcs(unittest.TestCase):
         self.assertEqual((operation["what"], operation["value"]["parameter"]), ("param", "Период"))
         operation["value"]["value"] = date("2026-12-31")
         first = self.edit(operation)
+        self.assertNotIn("warnings", first)
         self.assertEqual(first["ids"], [target + ":0"])
         original = self.file.read_bytes()
         ids = re.findall(rb"userSettingID>([0-9a-f-]{36})<", original)

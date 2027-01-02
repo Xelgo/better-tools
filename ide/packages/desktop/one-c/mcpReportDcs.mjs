@@ -28,20 +28,28 @@ export async function validateSchemas(operations, project, prefixed) {
     (op.setAsDefault || schemaFields(op).length))) return;
   const reports = new Map();
   const schema = project.extension ? await project.api("metadata") : null;
-  for (const op of operations) {
+  for (const [index, op] of operations.entries()) {
     const [kind, name, child] = op.fqn.split(".");
     if (kind !== "Report") continue;
+    const step = `Операция ${index + 1}`;
+    const report = kind + "." + name;
+    if (op.action === "modify" && child === "Template" && op.setAsDefault)
+      throw Error(`${step}, ${op.fqn}. setAsDefault действует при создании макета. Готовый макет СКД назначается в свойствах отчёта. ${assignment(op.fqn)}`);
+    const fields = child ? [] : schemaFields(op);
     if (op.action === "create" && !child) {
+      if (fields.length)
+        throw Error(`${step}. Сначала создайте ${report} без ${mainDcs}. Затем создайте в отчёте макет СКД с setAsDefault=true, чтобы назначить его основным.`);
       const actual = schema ? prefixed(schema, name) : name;
       reports.set("Report." + actual, { choices: [] });
       continue;
     }
     const creating = op.action === "create" && child === "Template";
-    const fields = child ? [] : schemaFields(op);
     if (!creating && !fields.length) continue;
-    const report = kind + "." + name;
     if (!reports.has(report)) {
-      const { nodes: [owner] } = await project.api("document", reportPath(report));
+      const { nodes: [owner] } = await project.api("document", reportPath(report)).catch((error) => {
+        if (error.status !== 404) throw error;
+        throw Error(`${step}. Отчёт ${report} не найден. Проверьте имя в get_metadata_objects или сначала создайте отчёт.`);
+      });
       reports.set(report, { borrowed: property(owner, "ObjectBelonging") === "Adopted",
         choices: await templates(project.api, report) });
     }
@@ -71,9 +79,13 @@ export function finalHints(completed, steps) {
   });
 }
 
-export function schemaHint(fqn) {
-  return `Основная схема не задана. Вызовите modify_metadata для ${fqn.split(".").slice(0, 2).join(".")} с properties ` +
+function assignment(fqn) {
+  return `Вызовите modify_metadata для ${fqn.split(".").slice(0, 2).join(".")} с properties ` +
     JSON.stringify([{ name: mainDcs, value: fqn }]) + ".";
+}
+
+export function schemaHint(fqn) {
+  return "Основная схема не задана. " + assignment(fqn);
 }
 
 export async function reportWarning(api, result, { offset = 0, limit = 100 }) {
