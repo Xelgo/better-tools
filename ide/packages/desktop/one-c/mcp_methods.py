@@ -10,6 +10,7 @@ from time import monotonic
 from typing import NamedTuple
 from weakref import ref
 from xml.etree.ElementTree import ParseError
+import zlib
 
 from bsl_service import EXCLUDED_DIRS, _search_files, project_module
 from language import tr
@@ -17,8 +18,7 @@ from module_methods import ENDINGS, Module, comment_start, line_breaks, line_sta
 
 MAX_BYTES = 128 * 1024
 PAGE_SECONDS = 30
-PAGE_METHODS = 24_000
-PAGE_BYTES = 24 * 1024 * 1024  # Estimated retained headers across all projects in this reader.
+PAGE_BYTES = 24 * 1024 * 1024  # Packed headers across all projects in this reader.
 # Look ahead without consuming the name: a keyword in a comment can precede a real header.
 HEADER = re.compile(r"\b(?:" + "|".join(ENDINGS) + r")\b(?=\s*(?://[^\r\n]*[\r\n]\s*)*(\w+))", re.I)
 CONTEXT = {"наклиенте", "насервере", "насерверебезконтекста", "наклиентенасервере",
@@ -84,19 +84,15 @@ class Header(NamedTuple):
     decorators: tuple
 
 
-def header_bytes(revision, headers):
-    # Include the entry tuple and dictionary slot. Count shared strings conservatively.
-    cost = 128 + getsizeof(revision) + getsizeof(headers)
-    for header in headers:
-        cost += getsizeof(header) + sum(map(getsizeof, header))
-        cost += sum(map(getsizeof, header.labels)) + sum(map(getsizeof, header.decorators))
-    return cost
+def pack_headers(revision, headers):
+    # Charge the retained bytes, revision, entry tuple and dictionary slot. No source or body tokens.
+    data = zlib.compress(json.dumps(headers, ensure_ascii=False, separators=(",", ":")).encode(), 1)
+    return 128 + getsizeof(revision) + getsizeof(data), data
 
 
 class CachedPage(NamedTuple):
     expires: float
     entries: dict
-    count: int
     cost: int
 
 
@@ -128,18 +124,16 @@ class HeaderCache:
                     return
                 del self.pages[key]
 
-    def put(self, dump, entries, count, cost):
+    def put(self, dump, entries, cost):
         with self.lock:
             key = ref(dump)
             self.pages.pop(key, None)
             if not entries:
                 return
-            self.pages[key] = CachedPage(monotonic() + PAGE_SECONDS, entries, count, cost)
-            methods = sum(page.count for page in self.pages.values())
+            self.pages[key] = CachedPage(monotonic() + PAGE_SECONDS, entries, cost)
             memory = sum(page.cost for page in self.pages.values())
-            while methods > PAGE_METHODS or memory > PAGE_BYTES:
+            while memory > PAGE_BYTES:
                 previous = self.pages.pop(next(iter(self.pages)))
-                methods -= previous.count
                 memory -= previous.cost
             if self.timer is None:
                 self.schedule(PAGE_SECONDS)
@@ -196,7 +190,7 @@ def search(dump, skip, body, gone=None):
     # Rewalk on every request. The native reader already hashes each matching file.
     cached = _headers.get(dump)
     current = {}
-    remaining, budget = PAGE_METHODS, PAGE_BYTES
+    budget = PAGE_BYTES
     for rel, revision in paths:
         check()
         try:
@@ -206,15 +200,16 @@ def search(dump, skip, body, gone=None):
                 raw = path.read_bytes()
                 revision = sha256(raw).hexdigest()
                 entry = cached.get(revision) or current.get(revision)
-                if entry is None:
-                    headers = declarations(normalized(raw.decode("utf-8-sig")), needle, match)
-                    if not headers:
-                        continue
-                    entry = header_bytes(revision, headers), headers
-            cost, headers = entry
-            if revision not in current and len(headers) <= remaining and cost <= budget:
+            if entry is None:
+                headers = declarations(normalized(raw.decode("utf-8-sig")), needle, match)
+                if not headers:
+                    continue
+                entry = pack_headers(revision, headers)
+            else:
+                headers = (Header(*fields) for fields in json.loads(zlib.decompress(entry[1])))
+            cost = entry[0]
+            if revision not in current and cost <= budget:
                 current[revision] = entry
-                remaining -= len(headers)
                 budget -= cost
             for header in headers:
                 if exported and not header.export:
@@ -230,7 +225,7 @@ def search(dump, skip, body, gone=None):
                     group.append((rel, revision, header))
         except (ValueError, OSError, ParseError):
             unread.append(rel)
-    _headers.put(dump, current, PAGE_METHODS - remaining, PAGE_BYTES - budget)
+    _headers.put(dump, current, PAGE_BYTES - budget)
     page = []
     seen = set()
     for rel, revision, header in (exact + partial)[offset:offset + limit]:

@@ -100,7 +100,7 @@ class ModuleWindows:
         with self.lock:
             reply = self.pending.pop(key, None)
             if reply:
-                reply.set_result(state if state in ("current", "edited", "pending", "closed") else "unknown")
+                reply.set_result(state if state in ("current", "replaced", "edited", "pending", "closed") else "unknown")
 
 
 def window_file(root):
