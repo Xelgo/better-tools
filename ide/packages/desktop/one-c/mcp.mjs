@@ -10,7 +10,7 @@ import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
 import { createExternalReportDcs, editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
-import { registerDatabaseTools } from "./mcpDatabase.mjs";
+import { registerDatabaseTools, validationResult } from "./mcpDatabase.mjs";
 import { registerDumpTools } from "./mcpDump.mjs";
 import { registerMethodTools } from "./mcpMethods.mjs";
 import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
@@ -303,7 +303,7 @@ const numberTypeGuide = 'Для неотрицательного числа пе
 const referenceHintGuide = " Если тип ссылается на объект, доступный для заимствования из связанной конфигурации, ошибка покажет её имя и вызов borrow_metadata. Выполните его и повторите операцию.";
 tool(
   "create_metadata",
-  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form, Attribute и TabularSection. Для колонки сначала создайте табличную часть, затем укажите, например, ExternalReport.Итоги.TabularSection.Строки.Attribute.Сумма. Для основной формы задайте formType=OBJECT и setAsDefault=true. Для табличного макета укажите Template с TemplateType=SpreadsheetDocument, для основной СКД отчёта вызовите create_external_report_dcs. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn." + referenceHintGuide,
+  "Создать по FQN, например Catalog.Товары.Form.Карточка. Во внешнем отчёте или обработке доступны Form, Attribute и TabularSection. Для колонки сначала создайте табличную часть, затем укажите, например, ExternalReport.Итоги.TabularSection.Строки.Attribute.Сумма. Для основной формы задайте formType=OBJECT и setAsDefault=true. Для табличного макета укажите Template с TemplateType=SpreadsheetDocument, для СКД — Report.Продажи.Template.Схема с TemplateType=DataCompositionSchema. Чтобы сразу назначить её основной, добавьте setAsDefault=true. Для первой СКД внешнего отчёта вызовите create_external_report_dcs. properties — пары name/value, например type=String(50), Number(15,2), Boolean или DateTime. В конфигурациях также доступны ссылки, например CatalogRef.Имя. " + numberTypeGuide + " Дубликаты запрещены. В расширении итоговое имя с префиксом возвращается в fqn." + referenceHintGuide,
   { ...edit, ...formOptions },
   (args, project) => change(args, true, project),
   changedObjectProject,
@@ -335,14 +335,14 @@ tool(
 );
 tool(
   "modify_metadata",
-  "Сохранить свойства объекта или поля по FQN. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений документа передайте RegisterRecords массивом ссылок. Для EventSubscription передайте Source как строку или массив строк. Каждый новый источник начинается с обязательного префикса cfg:, например cfg:DocumentObject.ТД_ОперацияПроката для документа или cfg:DocumentObject для общего типа." + referenceHintGuide,
+  "Сохранить свойства объекта или поля по FQN. Для Report в конфигурации или собственном отчёте расширения задайте MainDataCompositionSchema полным именем макета СКД этого отчёта (Report.Продажи.Template.Схема). Пустая строка снимает назначение. Во внешнем объекте укажите Synonym для заголовка или DefaultForm с FQN его существующей формы. " + numberTypeGuide + " При смене знака укажите текущую длину и точность числа. Для движений документа передайте RegisterRecords массивом ссылок. Для EventSubscription передайте Source как строку или массив строк. Каждый новый источник начинается с обязательного префикса cfg:, например cfg:DocumentObject.ТД_ОперацияПроката для документа или cfg:DocumentObject для общего типа." + referenceHintGuide,
   edit,
   (args, project) => change(args, false, project),
   changedObjectProject,
 );
 tool(
   "apply_metadata_changes",
-  "До записи проверить значения перечислимых свойств по схеме проекта. Для регистра накопления RegisterType=Turnovers означает обороты, Balance — остатки. Выполнить create/modify по порядку до первой ошибки записи. Уже выполненные шаги сохраняются. В completed для переданных перечислимых свойств возвращаются properties с name, value и display. Для внешнего отчёта или обработки укажите имя объекта в projectName. Действуют правила create_metadata и modify_metadata. При частичном отказе в том же сеансе повторите с resumeToken и одной исправленной операцией в operations. Хранятся последние 16 запросов. Для повтора исходного запроса при потере ответа заранее задайте уникальный requestId.",
+  "До записи проверить значения перечислимых свойств по схеме проекта. Для регистра накопления RegisterType=Turnovers означает обороты, Balance — остатки. Выполнить create/modify по порядку до первой ошибки записи. Уже выполненные шаги сохраняются. В completed для переданных перечислимых свойств возвращаются properties с name, value и display. Для внешнего отчёта или обработки укажите имя объекта в projectName. Действуют правила create_metadata и modify_metadata. Можно создать макет DataCompositionSchema с setAsDefault=true или указать его FQN в MainDataCompositionSchema на следующем шаге. При частичном отказе в том же сеансе повторите с resumeToken и одной исправленной операцией в operations. Хранятся последние 16 запросов. Для повтора исходного запроса при потере ответа заранее задайте уникальный requestId.",
   {
     operations: z.array(z.strictObject({ action: z.enum(["create", "modify"]), ...edit, ...formOptions })).min(1).max(500),
     resumeToken: z.uuid().optional(),
@@ -439,7 +439,7 @@ tool(
 );
 tool(
   "read_dcs",
-  "Схема компоновки данных (СКД): Report.Имя.Template.Макет, CommonTemplate.Имя, ExternalReport.Имя.Template.Макет или ExternalDataProcessor.Имя.Template.Макет. Для первого макета внешнего отчёта используйте create_external_report_dcs. С id и examples=true получите примеры добавления для узла. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
+  "Схема компоновки данных (СКД): Report.Имя.Template.Макет, CommonTemplate.Имя, ExternalReport.Имя.Template.Макет или ExternalDataProcessor.Имя.Template.Макет. Для первого макета внешнего отчёта используйте create_external_report_dcs. С id и examples=true получите примеры добавления для узла. Для параметра варианта укажите variant:0/s|dataParameters. Без id — состав, с id — props и вложенные элементы, с prop — значение целиком: текст длиннее 300 знаков в props заменён на length. Страницы — до nextOffset=null. incomplete: значение показано не полностью, изменить его нельзя.",
   {
     ...schemaAddress,
     examples: z.boolean().optional(),
@@ -455,7 +455,7 @@ tool(
 );
 tool(
   "edit_dcs",
-  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: field добавляет поле набора, selection к variant:0/s|selection с value {"field":"Номенклатура"} выбирает колонку. filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, "use":false сразу отключит отбор, param — {"name":"Дата","type":"ДатаВремя"}. move: up или down. autofill: поля из запроса.',
+  'Изменить СКД по revision из read_dcs. Операции идут по порядку, при ошибке не пишется ничего. Изменённая СКД внешнего объекта запускает автосборку, состояние в build и get_external_build_status. set: value как в props. Строка, число и булево пишутся со своим типом, несколько значений — массивом, дата — {"type":"xs:dateTime","value":"2026-12-31T00:00:00"}, ссылка — {"type":"dcscor:DesignTimeValue","value":"Перечисление.Виды.Опт"}. add: field добавляет поле набора, selection к variant:0/s|selection с value {"field":"Номенклатура"} выбирает колонку. filter к variant:0/s|filter — {"field":"Вид","comparisonType":"InList","value":["а",1]}, "use":false сразу отключит отбор, param без id создаёт параметр схемы {"name":"Дата","type":"ДатаВремя"}. Включить его в настройки варианта — {"op":"add","what":"param","id":"variant:0/s|dataParameters","value":{"parameter":"Дата","value":{"type":"xs:dateTime","value":"2026-12-31T00:00:00"},"use":true,"userSetting":{"include":true,"viewMode":"QuickAccess"}}}. move: up или down. autofill: поля из запроса.',
   {
     ...schemaAddress,
     revision: z.string().min(1),
@@ -504,14 +504,16 @@ tool(
 );
 tool(
   "validate_configuration",
-  "Загрузить и применить XML в новой временной файловой базе, затем выгрузить обратно.",
+  "Загрузить XML основной конфигурации во временную базу, применить, выгрузить и сверить имена и UUID. По умолчанию модули не компилируются (moduleCheck=notRun). Для проверки передайте checkModules=true. Нужны Конфигуратор той же версии и лицензия 1С. При running передайте projectName и operationId в get_configuration_validation. При passed Конфигуратор не сообщил об ошибках. При unproven см. moduleCheckMessage, при failed — failure. Если известны места, см. moduleErrorCount и первые 20 ошибок в moduleErrors. При неизвестном типе см. failure.references. Расширения не поддерживаются.",
   {
+    checkModules: z.boolean().optional(),
+    waitSeconds: z.int().min(0).max(20).default(5),
     version: z
       .string()
       .regex(/^\d+(?:\.\d+){1,3}$/)
       .optional(),
   },
-  ({ version }) => api("validate", "Configuration.xml", { version }),
+  validationResult,
 );
 
 const moduleAddress = { projectName: z.string(), modulePath };
@@ -585,7 +587,7 @@ tool(
 );
 tool(
   "check_object",
-  "Ошибки в XML объекта метаданных (Catalog.Имя) вместе с его формами или одной формы (Catalog.Имя.Form.ИмяФормы, CommonForm.Имя) без запуска 1С: ссылки, типы, имена, UUID и id, обработчики. severity=warning — возможно ложное срабатывание. Не заменяет validate_configuration. Проверяет конфликты имён со встроенными методами. Для остальных замечаний по BSL вызовите check_module. Читайте до nextOffset=null. Для расширения или внешнего объекта укажите его имя в projectName.",
+  "Ошибки в XML объекта метаданных (Catalog.Имя) вместе с его формами или одной формы (Catalog.Имя.Form.ИмяФормы, CommonForm.Имя) без запуска 1С: ссылки, типы, имена, UUID и id, обработчики. severity=warning — возможно ложное срабатывание. У отчёта с макетом СКД без основной схемы и основной формы появится предупреждение missing-main-dcs. Не заменяет validate_configuration. Проверяет конфликты имён со встроенными методами. Для остальных замечаний по BSL вызовите check_module. Читайте до nextOffset=null. Для расширения или внешнего объекта укажите его имя в projectName.",
   { projectName: z.string(), fqn, ...page },
   (args) => checkObject(api, args),
   false,
@@ -672,7 +674,7 @@ tool(
 );
 tool(
   "find_usages",
-  "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Для чтения BSL передайте project и path из результата в projectName и modulePath. Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded, непрочитанные проекты и файлы в unread. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
+  "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Если объект есть только в связанном проекте, в definedIn будет имя проекта. Если объект нигде не найден, поиск по имени вернёт exists=false. Для CatalogRef.Имя укажите fqn=Catalog.Имя. Для чтения BSL передайте project и path из результата в projectName и modulePath. Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded, непрочитанные проекты и файлы в unread. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
   {
     fqn: fqn.optional(),
     modulePath: modulePath.optional(),
@@ -695,7 +697,7 @@ tool(
     const stop = () => api("usages", undefined, { searchId, stop: true }).catch(() => {});
     mcpReq?.signal.addEventListener("abort", stop, { once: true });
     try {
-      const report = await api("usages", undefined, { searchId, projectId: project.id, ...args });
+      const report = await api("usages", undefined, { searchId, projectId: project.id, allowMissing: parts?.length === 2, ...args });
       for (const row of report.results ?? []) row.path = row.path.replace(/^@[a-f0-9]{32}\//, "");
       return report;
     } finally {

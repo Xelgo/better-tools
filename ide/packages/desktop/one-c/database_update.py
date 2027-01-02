@@ -113,6 +113,7 @@ def status(platform, body):
                   **timings(process))
     if job["state"] == "error":
         result["failure"] = dict(stage=result["summary"]["stage"], message=job["message"])
+        result["failure"].update(job.get("loadReferences", {}))
         if job.get("platformDetails"):
             result["failure"]["details"] = job["platformDetails"]
     if job["state"] == "review":

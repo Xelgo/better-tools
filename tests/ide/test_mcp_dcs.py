@@ -460,6 +460,59 @@ class McpDcs(unittest.TestCase):
         self.assertEqual((answer["autofill"][0]["added"], answer["autofill"][0]["parameters"]), (["Цена"], ["Склад"]))
         self.assertIn("param:Склад", [row["id"] for row in self.read()["items"]])
 
+    def test_autofill_parameter_visibility(self):
+        self.serve()
+        query = "ВЫБРАТЬ П.Товар, П.Сумма ИЗ РегистрНакопления.Продажи КАК П ГДЕ П.Склад = &Склад"
+        target = "variant:0/s|dataParameters"
+        add = dict(op="add", what="param", id=target,
+                   value=dict(parameter="Склад", value=None, userSetting=dict(include=True)))
+        answer = self.edit(dict(op="set", id="set:Продажи", prop="query", value=query),
+                           dict(op="autofill", id="set:Продажи"), add)
+        warning, = answer["warnings"]
+        self.assertEqual(warning["operation"], 3)
+        self.assertIn("Склад", warning["message"])
+        self.assertIn("useRestriction=true", warning["message"])
+        self.assertEqual(warning["fix"], dict(op="set", id="param:Склад", prop="useRestriction", value=False))
+        self.assertTrue(self.read(id="param:Склад")["props"]["useRestriction"])
+        self.assertTrue(self.read(id=target + ":0")["props"]["userSetting"]["include"])
+        hidden = dict(add, id="variant:1/s|dataParameters", value=dict(parameter="Склад", value=None))
+        self.assertNotIn("warnings", self.edit(hidden))
+        self.edit(warning["fix"])
+        self.assertFalse(self.read(id="param:Склад")["props"]["useRestriction"])
+        self.assertTrue(self.read(id=target + ":0")["props"]["userSetting"]["include"])
+
+    def test_nested_parameter_value_list(self):
+        self.serve()
+        nested = """
+    <nestedSchema>
+        <name>Детали</name>
+        <schema>
+            <parameter>
+                <name>Период</name>
+                <valueType><v8:Type>xs:boolean</v8:Type></valueType>
+                <value xsi:nil="true"/>
+                <useRestriction>true</useRestriction>
+                <valueListAllowed>true</valueListAllowed>
+            </parameter>
+            <settingsVariant>
+                <dcsset:name>Вариант</dcsset:name>
+                <dcsset:settings/>
+            </settingsVariant>
+        </schema>
+    </nestedSchema>"""
+        self.put(INTERVAL, INTERVAL + nested)
+        target = "variant:Детали/0/s|dataParameters"
+        add = dict(op="add", what="param", id=target)
+        self.refused("не подходит к типу Булево", dict(add, value=dict(parameter="Период", value=date("2026-12-31"))))
+        values = [True, False]
+        saved = self.edit(dict(add, value=dict(parameter="Период", value=values, userSetting=dict(include=True))))
+        warning, = saved["warnings"]
+        self.assertEqual(warning["fix"]["id"], "param:Детали/Период")
+        self.edit(warning["fix"])
+        self.assertFalse(self.read(id="param:Детали/Период")["props"]["useRestriction"])
+        self.assertEqual(self.read(id=target + ":0")["props"]["value"], values)
+        self.assertIn(packed(PERIOD)[3:], self.file.read_bytes())
+
     def test_long_query(self):
         self.serve()
         lines = "".join(f'\tТ.Поле{i} КАК Поле{i}, // "<{i}>" & 📦\n' for i in range(7000))
@@ -544,6 +597,59 @@ class McpDcs(unittest.TestCase):
         answer = self.edit(operation)
         self.assertEqual(self.file.read_bytes().decode("utf-8-sig"), packed(text.replace(old, new)).decode("utf-8-sig"))
         return answer
+
+    def test_data_parameter_example_and_siblings(self):
+        self.serve()
+        root = "variant:0/s"
+        target = root + "|dataParameters"
+        self.refused(r'add param.*"parameter":"Период"', dict(op="set", id=root, prop="dataParameters", value=[]))
+        operation, = self.read(id=target, examples=True)["addExamples"]
+        self.assertEqual((operation["what"], operation["value"]["parameter"]), ("param", "Период"))
+        operation["value"]["value"] = date("2026-12-31")
+        first = self.edit(operation)
+        self.assertNotIn("warnings", first)
+        self.assertEqual(first["ids"], [target + ":0"])
+        original = self.file.read_bytes()
+        ids = re.findall(rb"userSettingID>([0-9a-f-]{36})<", original)
+        self.assertEqual(len(ids), 1)
+        self.assertNotIn(b"viewMode", original)  # QuickAccess is implicit in 1C.
+        self.assertLess(original.index(b"<dcsset:selection>"), original.index(b"<dcsset:dataParameters>"))
+        self.assertLess(original.index(b"</dcsset:dataParameters>"), original.index(b"<dcsset:order>"))
+        self.assertEqual(original[:original.index(b"<dcsset:dataParameters>")].rstrip() +
+                         original[original.index(b"</dcsset:dataParameters>") + len(b"</dcsset:dataParameters>"):], packed(TEXT))
+        next_op = next(op for op in self.read(id=root, examples=True)["addExamples"] if op["what"] == "param")
+        self.assertEqual(next_op["value"]["parameter"], "Интервал")
+        next_op["value"]["value"] = dict(type="v8:StandardPeriod", variant="LastMonth")
+        self.assertEqual(self.edit(next_op)["ids"], [target + ":1"])
+        self.assertEqual([r["path"] for r in self.read(id=target)["items"]], ["Период", "Интервал"])
+        self.assertEqual(self.read(id=target + ":0")["props"]["value"], date("2026-12-31"))
+        self.assertEqual(self.read(id=target + ":1")["props"]["value"], next_op["value"]["value"])
+        both = re.findall(rb"userSettingID>([0-9a-f-]{36})<", self.file.read_bytes())
+        self.assertEqual((both[0], len(set(both))), (ids[0], 2))
+        self.assertEqual(self.read(id="variant:1/s|dataParameters")["items"], [])
+        self.refused("уже есть", operation)
+        update = dict(op="set", id=target + ":0")
+        self.edit(update | dict(prop="use", value=False),
+                  update | dict(prop="value", value=date("2027-01-01")),
+                  update | dict(prop="userSetting", value=dict(viewMode="Normal")))
+        props = self.read(id=target + ":0")["props"]
+        self.assertFalse(props["use"])
+        self.assertEqual(props["value"], date("2027-01-01"))
+        self.assertEqual(props["userSetting"]["viewMode"], "Normal")
+        self.assertEqual(re.findall(rb"userSettingID>([0-9a-f-]{36})<", self.file.read_bytes()), both)
+
+    def test_data_parameter_refusals(self):
+        self.serve()
+        target = "variant:0/s|dataParameters"
+        value = dict(parameter="Период", value=date("2026-12-31"))
+        operation = dict(op="add", what="param", id=target, value=value)
+        self.refused("корне варианта", operation | dict(id="variant:0/s.0|dataParameters"))
+        for reason, change in (("Период", dict(parameter="Чужой")), ("не подходит", dict(value="утром")),
+                               ("use", dict(use="false")), ("viewMode", dict(userSetting=dict(viewMode="Bad"))),
+                               ("userSettingID", dict(userSettingID="any"))):
+            with self.subTest(change=change):
+                self.refused(reason, dict(op="add", what="param", value=dict(name="Новый")),
+                             operation | dict(value=value | change))
 
     def test_add_filter_use(self):
         self.serve()

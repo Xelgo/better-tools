@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { api } from "./mcpReader.mjs";
 
@@ -25,18 +26,41 @@ async function importResult(action, { waitSeconds, ...args }) {
   return job;
 }
 
-async function updateResult(action, { waitSeconds, ...args }) {
-  const until = Date.now() + waitSeconds * 1000;
-  let job = await database(action, args);
+async function poll(until, job, status) {
   while (job.state === "running" && Date.now() < until) {
     await delay(Math.min(400, until - Date.now()));
-    job = await database("status", {
-      projectName: args.projectName,
-      operationId: job.operationId,
-      offset: args.offset,
-      limit: args.limit,
-    });
+    job = await status(job.operationId);
   }
+  return job;
+}
+
+export async function validationResult({ projectName, operationId, waitSeconds, checkModules, version }, _, { mcpReq }) {
+  const validationId = operationId ?? randomUUID();
+  const status = () => api("validate", undefined, { action: "status", projectName, operationId: validationId });
+  const stop = () => api("validate-stop", undefined, { validationId }).catch(() => {});
+  mcpReq?.signal.throwIfAborted();
+  mcpReq?.signal.addEventListener("abort", stop, { once: true });
+  try {
+    const until = Date.now() + waitSeconds * 1000;
+    const result = operationId ? await status() : await api("validate", "Configuration.xml", {
+      version, projectName, validationId, checkModules, action: checkModules ? "start" : undefined,
+    });
+    const job = await poll(until, result, status);
+    if (job.state === "running") job.next = "get_configuration_validation";
+    return job;
+  } finally {
+    mcpReq?.signal.removeEventListener("abort", stop);
+  }
+}
+
+async function updateResult(action, { waitSeconds, ...args }) {
+  const until = Date.now() + waitSeconds * 1000;
+  const job = await poll(until, await database(action, args), (operationId) => database("status", {
+    projectName: args.projectName,
+    operationId,
+    offset: args.offset,
+    limit: args.limit,
+  }));
   if (job.state === "running") job.next = "get_database_update";
   if (job.replacementToken) job.next = job.message;
   else if (job.state === "review")
@@ -47,6 +71,13 @@ async function updateResult(action, { waitSeconds, ...args }) {
 }
 
 export function registerDatabaseTools(tool) {
+  tool(
+    "get_configuration_validation",
+    "Результат validate_configuration с checkModules=true. При running повторите запрос с теми же projectName и operationId. Этап load означает загрузку и сверку XML, modules — проверку модулей. При error смотрите failure.",
+    { ...operation, waitSeconds },
+    validationResult,
+    false,
+  );
   tool(
     "import_infobase",
     "По поручению пользователя выгрузить основную конфигурацию существующей локальной файловой ИБ через Конфигуратор, создать проект <projectName>/cf в текущей рабочей области и привязать приложение. Работает в пустой области. Только чтение ИБ. При running передайте operationId в get_infobase_import. При done используйте projectId и applicationId из результата или list_projects.",
@@ -69,7 +100,7 @@ export function registerDatabaseTools(tool) {
   );
   tool(
     "update_database",
-    "По поручению пользователя обновить привязанную ИБ из сохранённых файлов проекта по настройкам list_projects. При нескольких базах задайте applicationId. При running опрашивайте get_database_update. При review запись остановлена, согласуйте различия с пользователем.",
+    "По поручению пользователя обновить привязанную ИБ из сохранённых файлов проекта по настройкам list_projects. При нескольких базах задайте applicationId. При running опрашивайте get_database_update. При review запись остановлена, согласуйте различия с пользователем. При неизвестном типе см. failure.references и failure.referenceCount. Для проверки модулей основной конфигурации вызовите validate_configuration с checkModules=true.",
     {
       projectName,
       projectId: z.string().min(1).optional(),
