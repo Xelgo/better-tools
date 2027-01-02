@@ -426,7 +426,15 @@ class McpExtension(McpArea):
         self.assertEqual(self.ask("remove_metadata_object", **fqn, **proof)["refused"], ["confirmed"])
         self.refused("проверьте использование", "remove_metadata_object", **fqn, revision=report["revision"],
                      reviewToken="x", confirmed=True)
-        self.assertEqual(self.ok("remove_metadata_object", **fqn, **proof, confirmed=True)["removed"], fqn["fqn"])
+        release = self.ws.release_indexer
+
+        def reopen(dump):
+            release(dump)
+            self.ws.language(dump).state = "starting"
+
+        with patch.object(self.ws, "release_indexer", reopen):
+            self.assertEqual(self.ok("remove_metadata_object", **fqn, **proof, confirmed=True)["removed"], fqn["fqn"])
+        self.assertTrue(self.ws.languages[self.ws.dumps[self.target]].problems.metadata.dirty)
         self.assertFalse((self.extension / "Catalogs/Расш_Склады.xml").exists())
 
         report = self.ok("review_attribute_removal", fqn=attribute)

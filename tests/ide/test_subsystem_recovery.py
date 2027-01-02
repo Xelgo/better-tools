@@ -50,7 +50,11 @@ class SubsystemRecovery(unittest.TestCase):
         with language.using("en"):
             [translated] = project_writes.unfinished(workspace)
             self.assertEqual(translated, dict(row, title="Change object subsystems"))
+        server = workspace.language(dump)
+        server.state = "ready"
         project_writes.finish(workspace, row)
+        self.assertTrue(server.problems.metadata.dirty)
+        self.assertIsNone(server.problems.worker)
         self.assertEqual(before, {path: (root / path).read_bytes() for path in before})
         self.assertEqual(project_writes.unfinished(workspace), [])
 

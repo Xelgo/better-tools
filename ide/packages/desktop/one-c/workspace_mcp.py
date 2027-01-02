@@ -43,13 +43,13 @@ def sources_changed(workspace, dump, paths):
     """Record inputs for the next agent check, including changes to a base configuration."""
     if dump is None or not workspace.languages:
         return
-    xml = [dump.root / p for p in paths if p.lower().endswith(".xml") and p.lower() != "configdumpinfo.xml"]
+    xml = [dump.root / p for p in paths or () if p.lower().endswith(".xml") and p.lower() != "configdumpinfo.xml"]
     for server in workspace.languages.copy().values():
         if server.state not in ("starting", "ready"):
             continue
-        if xml and dump in (server.dump, server.base_dump, *server.dependencies):
+        if (paths is None or xml) and dump in (server.dump, server.base_dump, *server.dependencies):
             server.problems.metadata_changed(xml)
-        if dump is server.dump and dump.external:
+        if paths and dump is server.dump and dump.external:
             with server.problems.lock:
                 server.problems.external_modules.update(dump.root / p for p in paths if p.lower().endswith(".bsl"))
 

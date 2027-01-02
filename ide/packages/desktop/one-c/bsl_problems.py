@@ -3,6 +3,7 @@ from bisect import bisect_right
 from collections import Counter, OrderedDict, deque
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import islice
 import json
 from pathlib import Path
@@ -21,10 +22,14 @@ BLOCK = 128
 IDLE = 300
 
 
+def file_stamp(path):
+    info = path.stat()
+    return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def stamp(path):
     try:
-        info = path.stat()
-        return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        return file_stamp(path)
     except OSError:
         return None
 
@@ -46,13 +51,14 @@ def unpack(block):
     return json.loads(zlib.decompress(block))
 
 
-class Report(NamedTuple):
+@dataclass(slots=True)
+class Report:
     stamp: tuple
     source: str
     blocks: tuple
     scan: int
     revision: str
-    unchecked_names: bool = False
+    unchecked_names: bool | None = False
 
 
 class Inventory(NamedTuple):
@@ -96,16 +102,14 @@ def inventory(server, nested):
             if source is dump and path.suffix.lower() == ".bsl":
                 rel = path.relative_to(dump.root).as_posix()
                 if dump.permission(rel, support=support)[0]:
-                    files[rel] = stamp(path)
+                    files[rel] = file_stamp(path)
             elif path.suffix.lower() == ".bsl":
-                dependencies[path] = stamp(path)
+                dependencies[path] = file_stamp(path)
             elif path.parent != root or path.name.lower() != "configdumpinfo.xml":
-                metadata[path] = stamp(path)
+                metadata[path] = file_stamp(path)
     if dump.external:
         path = dump.path(dump.external)
-        metadata[path] = stamp(path)
-    if any(None in entries.values() for entries in (files, metadata, dependencies)):
-        raise OSError
+        metadata[path] = file_stamp(path)
     return Inventory(dict(sorted(files.items())), metadata, tuple(heads), dependencies)
 
 
@@ -265,6 +269,7 @@ class ProjectProblems:
         self.reports = {}
         self.tickets = {}
         self.inventory = None
+        self.disappeared = set()
         self.panel_head = None
         self.snapshots = OrderedDict()
         self.revision = 0
@@ -314,7 +319,7 @@ class ProjectProblems:
                 while not self.available():
                     gate.wait(self.remaining())
                 self.remaining()
-                if self.metadata.dirty or self.metadata.changed.is_set():
+                if self.metadata.dirty:
                     raise InterruptedError
                 self.active = BackgroundCheck(self)
             try:
@@ -363,12 +368,8 @@ class ProjectProblems:
         # Watcher echoes of a service write can arrive even after its reload.
         stamps = {path: stamp(path) for path in paths}
         with self.lock:
-            known = self.inventory and self.inventory.metadata
-            if stamps and all(self.metadata.seen.get(p, known.get(p) if known is not None else ()) == s
-                              for p, s in stamps.items()):
+            if not self.metadata.mark(stamps):
                 return
-            self.metadata.seen.update(stamps)
-            self.metadata.mark()
         with self.server.buffer_gate:
             self.interrupt()
             self.server.buffer_gate.notify_all()
@@ -401,6 +402,14 @@ class ProjectProblems:
             for path in paths:
                 self.forget(path)
 
+    def first_absence(self, rel):
+        # Keep the old file stamp so the next scan can invalidate callers.
+        with self.lock:
+            if not self.inventory or rel not in self.inventory.files or rel in self.disappeared:
+                return False
+            self.disappeared.add(rel)
+            return True
+
     def begin(self, rel, path):
         with self.lock:
             self.forget(rel)
@@ -421,7 +430,7 @@ class ProjectProblems:
         if stamp(path) != before:
             return
         report = Report(before, "draft" if draft else "saved", tuple(pack(result["items"], draft)),
-                        scan, result.get("revision"), unchecked_names(self.server, rel))
+                        scan, result.get("revision"), unchecked_names(self.server, rel) if scan else None)
         with self.lock:
             if self.tickets.get(rel) is key:
                 self.tickets.pop(rel)
@@ -438,26 +447,33 @@ class ProjectProblems:
             return self.scan if self.worker else self.scan + 1
 
     def observe(self, current):
-        previous = self.inventory
-        if self.metadata.changed.is_set() or previous and previous.metadata != current.metadata:
-            self.metadata.dirty = True
+        xml = current.metadata
+        changed = {}
+        if self.inventory is None:
+            changed = {p: s for p, s in xml.items() if max(s[2:]) > self.metadata.since}
+        elif self.inventory.metadata != xml:
+            old = self.inventory.metadata
+            changed = {p: xml.get(p) for p in old.keys() | xml.keys() if old.get(p) != xml.get(p)}
+        if changed:
+            self.metadata.mark(changed)
+        self.metadata.requested = self.metadata.dirty
 
     def prepare(self):
         # Only a saved-file request can promote a notification to a reload here.
         with self.lock:
-            if not self.metadata.changed.is_set() and not self.metadata.dirty:
+            if not self.metadata.dirty:
                 return None
             if not self.worker and self.failure and self.failure.get("reason") == "metadataReloadFailed":
                 failure, self.failure = self.failure, None
                 return failure
-            self.metadata.dirty = True
+            self.metadata.requested = True
             if not self.worker:
                 self.deadline = time.monotonic() + IDLE
                 self.launch(None, self.nested, False)
             return reloading()
 
     def reload(self, current, nested):
-        while self.metadata.dirty:
+        while self.metadata.requested:
             self.metadata.changed.clear()
             if self.server.closed:
                 raise InterruptedError
@@ -469,6 +485,7 @@ class ProjectProblems:
             if stable and (stable.metadata != current.metadata or self.metadata.changed.is_set()):
                 current = stable
                 continue
+            since = time.time_ns()
             try:
                 self.metadata.reload()
             except InterruptedError:
@@ -485,17 +502,17 @@ class ProjectProblems:
                 self.restore = set(self.drafts)
                 self.revision += 1
                 self.failure = None
-                self.metadata.dirty = False
                 if self.inventory:
                     if current:
                         self.inventory = self.inventory._replace(metadata=current.metadata)
                     else:
                         # Advance only the XML baseline. Keep BSL stamps for caller invalidation.
-                        for path, value in self.metadata.seen.items():
+                        for path, value in self.metadata.pending.items():
                             if value is None:
                                 self.inventory.metadata.pop(path, None)
                             else:
                                 self.inventory.metadata[path] = value
+                self.metadata.loaded(since, current)
         return current
 
     def disk(self, uri, body, path, background):
@@ -575,8 +592,7 @@ class ProjectProblems:
             if self.inventory != current:
                 self.revision += 1
             self.inventory = current
-            if not self.metadata.changed.is_set():
-                self.metadata.seen.clear()
+            self.disappeared.clear()
             for rel in (self.reports.keys() | self.failed.keys()) - files.keys():
                 self.forget(rel)
             for rel, (failed_stamp, _) in list(self.failed.items()):
@@ -624,6 +640,9 @@ class ProjectProblems:
                 return
             if current is None:
                 current = inventory(self.server, nested)
+                with self.lock:
+                    self.observe(current)
+                current = self.reload(current, nested)
             self.remaining()
             files = current.files
             todo = deque(self.changes(current))
@@ -661,9 +680,9 @@ class ProjectProblems:
                                         staleCount=len(stale), staleModules=sample(stale))
         except InterruptedError:
             pass  # User stop, idle deadline or shutdown. Keep published reports for the next scan.
-        except OSError:
+        except OSError as exc:
             with self.lock:
-                self.failure = inputs_changed()
+                self.failure = input_error(exc)
         except Exception:
             # Do not put analyzer errors containing source text into an agent response.
             with self.lock:
@@ -671,7 +690,7 @@ class ProjectProblems:
         finally:
             with self.lock:
                 self.worker = None
-                if (self.metadata.dirty and not self.failure and not self.server.closed
+                if (self.metadata.requested and not self.failure and not self.server.closed
                         and self.server.state == "ready" and self.server.diagnostics):
                     self.launch(None, nested, self.scanning)
 
@@ -722,8 +741,8 @@ class ProjectProblems:
                 return failure
         try:
             current = inventory(self.server, nested)
-        except OSError:
-            return inputs_changed()
+        except OSError as exc:
+            return input_error(exc)
         except ValueError:
             return dict(state="failed", **progress(None, None))
         files = current.files
@@ -763,12 +782,20 @@ class ProjectProblems:
         state = "running" if running else "partial" if missing else "checked"
         if cached:
             return snapshot.page(body, token, state)
+        # Only MCP needs this count. Never parse Form.xml on the editor or panel thread.
+        from bsl_documents import unchecked_names
+        for rel, report in reports.items():
+            if report.unchecked_names is None:
+                report.unchecked_names = unchecked_names(self.server, rel)
         snapshot = Snapshot(self.server.dump, reports, filters, -1 if running else revision, retired, files=files)
         try:
-            if current != inventory(self.server, nested):
+            verified = inventory(self.server, nested)
+            if current != verified:
+                with self.lock:
+                    self.observe(verified)
                 return inputs_changed()
-        except OSError:
-            return inputs_changed()
+        except OSError as exc:
+            return input_error(exc)
         except ValueError:
             return dict(state="failed", **progress(None, None))
         if missing:
@@ -820,6 +847,12 @@ class ProjectProblems:
 def reloading():
     return dict(state="running", reason="metadataReload", retryAfterSeconds=2,
                 message=tr("BSL Analyzer обновляет метаданные. Повторите проверку."))
+
+
+def input_error(error):
+    if isinstance(error, PermissionError):
+        return dict(state="failed", reason="permissionDenied", **progress(None, None))
+    return inputs_changed()
 
 
 def inputs_changed():

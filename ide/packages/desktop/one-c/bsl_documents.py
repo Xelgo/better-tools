@@ -571,13 +571,13 @@ class Documents:
         epoch = metadata.serial
         if saved and (pending := self.problems.prepare()):
             return pending
-        if checks and metadata.dirty and self.problems.worker and (action != "diagnostic" or body.get("preview")):
+        if checks and metadata.requested and self.problems.worker and (action != "diagnostic" or body.get("preview")):
             return reloading()
         with self.problems.priority():
             result = self._assist(body, False)
-        if saved and metadata.changed.is_set() and (pending := self.problems.prepare()):
+        if saved and metadata.dirty and (pending := self.problems.prepare()):
             return pending
-        if checks and (metadata.dirty and self.problems.worker or epoch != metadata.serial):
+        if checks and (metadata.requested and self.problems.worker or epoch != metadata.serial):
             return reloading()
         return result
 
@@ -614,9 +614,8 @@ class Documents:
                 or path.suffix.lower() != '.bsl'):
             raise ValueError(tr('Неверный запрос редактора'))
         if action != 'close' and not path.is_file():
-            files = self.problems.inventory
             if action == 'checkFile' and body.get("saved") and (
-                    "checkDeadline" in body or files and body["path"] in files.files):
+                    self.problems.first_absence(body["path"]) or "checkDeadline" in body):
                 return inputs_changed()
             from module_slots import missing
             missing(self.dump,body['path'])
@@ -671,7 +670,7 @@ class Documents:
                     # In push mode an unchanged buffer otherwise reuses the previous report,
                     # even when the called module has a different public interface.
                     self._sync(uri, text, force=not self.pull and body.get('force') is True)
-                if not preview and self.problems.metadata.dirty and self.problems.worker:
+                if not preview and self.problems.metadata.requested and self.problems.worker:
                     # Keep edits made while the analyzer indexes XML, but discard its interim report.
                     self.problems.restore.add(body["path"])
                     return reloading()

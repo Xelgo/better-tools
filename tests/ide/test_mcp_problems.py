@@ -12,6 +12,7 @@ from unittest.mock import patch
 from test_mcp_edit_source import configuration, remark
 from test_mcp_modules import COMMON, EMPTY, OUTER, PURPOSE, McpArea, app, bsl_service, descriptor, method, write
 from projects import prefix
+from bsl_corpus import Corpus
 from bsl_problems import Report, Snapshot, inventory, pack
 from bsl_documents import Documents
 
@@ -109,6 +110,26 @@ class Problems(McpArea):
             self.assertEqual(page["nameCheckModules"], 1)
             self.assertEqual(self.query(modulePath=COMMON, snapshot=page["snapshot"], offset=1)["nameCheckModules"], 1)
             self.assertCountEqual([c.args[1] for c in names.call_args_list], [COMMON, EMPTY])
+
+    def test_form_name_check_waits_for_agent(self):
+        form = "Catalogs/Товары/Forms/Карточка/Ext/Form"
+        rel = form + "/Module.bsl"
+        write(self.root, form + ".xml", "<Form><BaseForm/></Form>")
+        write(self.root, rel, "// saved")
+        self.rows[rel] = []
+        self.server.problems.metadata.since = time.time_ns()
+        self.server.platform = dict(source="installed", version="8.5.1.100")
+        self.server.corpus = Corpus(self.folder, "8.5.1.100", frozenset({"Form"}))
+        from bsl_documents import unchecked_form
+        with patch("bsl_documents.unchecked_form", wraps=unchecked_form) as parse:
+            self.server.assist(dict(action="checkFile", path=rel))
+            for text in ("// first", "// second"):
+                self.server.assist(dict(action="diagnostic", path=rel, text=text))
+            parse.assert_not_called()
+            self.start()
+            self.assertEqual(self.query(summaryOnly=True)["nameCheckModules"], 1)
+            self.assertEqual(self.query(modulePath=rel)["nameCheckModules"], 1)
+            parse.assert_called_once()
 
     def test_filters_grouping_and_profile(self):
         self.start()
@@ -397,9 +418,75 @@ class Problems(McpArea):
         self.reload_xml()
         self.assertEqual(self.diagnose.call_count, 2)
 
+    def test_first_inventory_without_watcher_then_late_echo(self):
+        rel = "CommonModules/Общий.xml"
+        self.panel()
+        write(self.root, rel, descriptor("CommonModule", "Общий", "", "<Server>false</Server>"))
+        path = self.root / rel
+        os.utime(path, (1, 1))
+        # The copy preserved mtime. Put the simulated load just before the change.
+        self.server.problems.metadata.since = path.stat().st_ctime_ns - 1
+        self.reload_xml()
+        self.assertEqual(self.diagnose.call_count, 2)
+        watcher = self.watcher()
+        watcher.publish("main", {rel})
+        self.assertEqual(self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)["state"], "checked")
+        self.assertEqual(self.server.problems.metadata.serial, 1)
+
+    def test_first_inventory_is_not_proof_of_loading(self):
+        rel = "CommonModules/Общий.xml"
+        write(self.root, rel, descriptor("CommonModule", "Общий", "", "<Server>false</Server>"))
+        # A coarse clock can give a write and the load the same timestamp.
+        info = (self.root / rel).stat()
+        self.server.problems.metadata.since = max(info.st_mtime_ns, info.st_ctime_ns)
+        self.start()
+        watcher = self.watcher()
+        self.settings()
+        with patch.object(self.server.problems.metadata, "reload") as reload:
+            watcher.publish("main", {rel})
+            self.assertEqual(self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)["reason"], "metadataReload")
+            finish(self.server)
+            watcher.publish("main", {rel})
+            self.assertEqual(self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)["state"], "checked")
+            reload.assert_called_once()
+
+    def test_overflow_before_hashes_and_during_reload(self):
+        self.settings()
+        watcher = self.watcher()
+        entered, release = Event(), Event()
+
+        def load():
+            entered.set()
+            self.assertTrue(release.wait(5))
+
+        watcher.notify("main", None)
+        self.assertIsNone(self.server.problems.worker)
+        with patch.object(self.server.problems.metadata, "reload", side_effect=load) as reload, \
+                patch("bsl_problems.inventory", wraps=inventory) as inventories:
+            try:
+                reply = self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)
+                self.assertEqual((reply["state"], reply["reason"]), ("starting", "metadataReload"))
+                self.assertTrue(entered.wait(5))
+                watcher.notify("main", None)
+            finally:
+                release.set()
+                finish(self.server)
+            self.assertEqual(reload.call_count, 2)
+            self.assertEqual(self.ask("check_module", MAIN, modulePath=COMMON)["state"], "checked")
+            revision = self.ask("read_module_source", MAIN, modulePath=COMMON)["revision"]
+            watcher.notify("main", None)
+            saved = self.ask("write_module_source", MAIN, modulePath=COMMON, revision=revision,
+                             source=method("Показать", "    // edited\n"), check=True)
+            self.assertTrue(saved["saved"])
+            self.assertEqual(saved["check"]["reason"], "metadataReload")
+            finish(self.server)
+            self.assertEqual(reload.call_count, 3)
+            inventories.assert_not_called()
+
     def test_removed_attribute_and_excluded_metadata(self):
         path = "Catalogs/Товары.xml"
         write(self.root, path, descriptor("Catalog", "Товары", "<Attribute>Код</Attribute>"))
+        self.server.problems.metadata.since = time.time_ns()
         self.start()
         write(self.root, ".metadata/BetterTools/ignored.xml", "<test/>")
         self.assertEqual(self.query()["state"], "checked")
@@ -557,6 +644,19 @@ class Problems(McpArea):
         self.start()
         self.assertEqual(self.query()["state"], "checked")
 
+    def test_xml_changed_while_assembling_snapshot_marks_saved_check(self):
+        self.start()
+        self.settings()
+        before = inventory(self.server, set())
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+        with patch("bsl_problems.inventory", side_effect=[before, inventory(self.server, set())]):
+            self.assertEqual(self.query()["reason"], "inputsChanged")
+        with patch.object(self.server.problems.metadata, "reload") as reload:
+            reply = self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)
+            self.assertEqual(reply["reason"], "metadataReload")
+            finish(self.server)
+            reload.assert_called_once()
+
     def test_bad_filters_do_not_claim_an_empty_result(self):
         for options in (dict(objects=["Catalog.Нет"]), dict(objects=["Catalog.Нет", "Catalog.Товары"]),
                         dict(modulePath="Catalogs/Нет")):
@@ -607,6 +707,29 @@ class Problems(McpArea):
         self.assertEqual(self.query()["state"], "checked")
         (self.root / COMMON).rename(self.folder / "moved.bsl")
         stale(self.ask("check_module", MAIN, modulePath=COMMON))
+        missing = self.ask("check_module", MAIN, modulePath=COMMON)
+        self.assertIn("нет файла", missing["error"])
+        self.assertNotIn("retryAfterSeconds", missing)
+
+    def test_permission_denied_during_inventory_snapshot_and_reload(self):
+        def denied():
+            result = self.query()
+            self.assertEqual((result["state"], result["reason"]), ("failed", "permissionDenied"))
+            self.assertNotIn("retryAfterSeconds", result)
+            self.assertNotIn("total", result)
+            self.assertNotIn("private", str(result))
+
+        with patch.object(bsl_service, "_candidates", side_effect=PermissionError("private")):
+            denied()
+        self.start()
+        baseline = inventory(self.server, set())
+        with patch("bsl_problems.inventory", side_effect=[baseline, PermissionError("private")]):
+            denied()
+        self.settings()
+        self.server.problems.metadata_changed()
+        with patch("bsl_problems.inventory", side_effect=[baseline, PermissionError("private")]):
+            self.start()
+        denied()
 
     def test_disappearing_module_during_scan(self):
         entered, release = self.hold(EMPTY)
@@ -1009,6 +1132,11 @@ class Projects(McpArea):
                 reload.assert_called_once()
             result = self.ask(TOOL, extra.name)
             self.assertEqual((result["state"], result["uncheckedModules"]), ("checked", 0))
+            with patch("source_guard.SourceGuard.observe"), patch("source_guard.SourceGuard.run"), patch("projects.BaseStatus"):
+                self.ws.start_guard()
+            self.ws.sources.notify("main", None)
+            self.assertTrue(server.problems.metadata.dirty)
+            self.assertIsNone(server.problems.worker)
 
     def test_unavailable_analyzer(self):
         root = self.folder / MAIN

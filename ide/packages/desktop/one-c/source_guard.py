@@ -224,9 +224,9 @@ class SourceGuard:
     def publish(self, key, paths, *, from_cache=False):
         if paths is not None and not paths:
             return
-        if paths and self.workspace:
+        if self.workspace:
             sources_changed(self.workspace, self.workspace.dumps.get(key), paths)
-        if from_cache and len(paths) > 1024:
+        if from_cache and paths and len(paths) > 1024:
             paths = None
         with self.lock:
             self.revision += 1

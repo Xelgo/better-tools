@@ -1,6 +1,7 @@
 """Refresh the metadata shared by project, editor and saved-file diagnostics."""
 from pathlib import Path
 import threading
+import time
 
 QUIET = 2
 LOAD_TIMEOUT = 60
@@ -23,8 +24,13 @@ class Metadata:
     def __init__(self, server):
         self.server = server
         self.workspace = None
-        self.dirty = False
+        # Dirty means XML may be newer than the analyzer's last load. Mark every
+        # uncertain change. Only a successful load begun after the last mark clears it.
+        # Only an agent requests a reload. The event just restarts the quiet period.
+        self.dirty = self.requested = False
+        self.since = time.time_ns()
         self.seen = {}
+        self.pending = {}
         self.changed = threading.Event()
         self.finished = threading.Event()
         self.waiting = False
@@ -42,9 +48,28 @@ class Metadata:
             if self.waiting and self.began:
                 self.finished.set()
 
-    def mark(self):
-        # Called under the scan lock. A second write resets the quiet period, a poll does not.
+    def mark(self, stamps):
+        # Under the scan lock. An inventory alone never proves what the analyzer read.
+        if stamps:
+            if all(self.pending.get(p, self.seen.get(p, ())) == s for p, s in stamps.items()):
+                return False
+            self.pending.update(stamps)
+        else:
+            self.seen.clear()
+            self.pending.clear()
+        self.dirty = True
         self.changed.set()
+        return True
+
+    def loaded(self, since, current):
+        self.since = since
+        if current:
+            self.seen = dict.fromkeys(self.pending)
+            self.seen.update(current.metadata)
+        else:
+            self.seen.update(self.pending)
+        self.pending.clear()
+        self.dirty = self.requested = False
 
     def reload(self):
         server = self.server

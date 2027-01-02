@@ -527,6 +527,10 @@ def recover(workspace, project, folder, *, preview=False, undo=False, paste=Fals
             guard = publication_guard(workspace, roots, writes)
             commit(dict(reversed(writes.items())), token, title="Отмена. " + data["title"], modes=modes,
                    guard=guard, held=True, remove=created)
+            from workspace_mcp import sources_changed
+            for i, (identity, _) in enumerate(data["projects"]):
+                paths = [rel for n, rel, *_ in data["files"] if n == i and roots[i] / rel in writes]
+                sources_changed(workspace, workspace.dumps.get(identity[0]), paths)
         else:
             remove_empty(created)
         (folder / name).rename(folder / "reverted.json")

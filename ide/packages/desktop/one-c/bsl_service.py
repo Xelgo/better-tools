@@ -470,6 +470,7 @@ class LanguageServer(Documents):
     def status(self):
         with self.lifecycle:
             if self.state == 'idle' and not self.closed:
+                self.problems.metadata.since = time.time_ns()
                 self.state = 'starting'
                 if not os.environ.get("ONEC_NO_LSP"):
                     self.activity = BslActivity("bsl-start", tr("BSL Analyzer · Запуск"), 3)

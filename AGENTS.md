@@ -99,6 +99,8 @@ git log --all --fixed-strings --grep="BSL-Link: builtin " --format="%H %s%n%(tra
 
 Для #660 на 0.4.11 решение по `metadata-reload` — `narrow`. После изменения XML загрузку запускает только проверка MCP. См. `Problems.test_manual_xml_keeps_reports_until_agent_check` и `Projects.test_agent_adds_attribute_then_checks_panel_before_watcher`. Для `form-names` решение `keep`. В `bsl_problems.py` метод `publish` сохраняет признак неполной проверки имён. Отбор и страницы проверяет `Problems.test_name_check_modules_counted_once_per_report`.
 
+Для #660 на 0.4.11 решения `keep` для `metadata-reload` и `form-names`. При первой проверке проекта изменить XML до события наблюдателя. При переполнении очереди проверить модуль до пересчёта хешей. См. `Problems.test_first_inventory_without_watcher_then_late_echo` и `Problems.test_overflow_before_hashes_and_during_reload`. Для отчётов редактора и панели признак неполной проверки имён вычисляется при первом чтении через MCP. См. `Problems.test_form_name_check_waits_for_agent`.
+
 Восемь прежних PR объединены после выпуска 0.4.11. Для каждого итогового SHA сравнение с v0.4.11 дало `behind`. Версия и решения `keep` не меняются.
 
 | PR | HEAD | Итоговый SHA |

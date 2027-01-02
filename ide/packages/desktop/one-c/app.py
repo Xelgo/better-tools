@@ -1518,7 +1518,7 @@ class Handler(WebFileHandler):
                                     payload['externalBuild'] = workspace.external_build_status(project)
                     else:
                         payload=save(dump,body,self.path=='/api/preview')
-                    if self.path in ('/api/save', '/api/create') and 'X-Better-Tools-Workspace' in self.headers:
+                    if self.path in ('/api/save', '/api/create', '/api/remove-object') and 'X-Better-Tools-Workspace' in self.headers:
                         self.server.modules.saved(workspace, dump, address, body, payload)
                     qualify(payload,scope)
                 workspace.events.completed(self.path, body, payload)
