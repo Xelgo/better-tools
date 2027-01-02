@@ -105,7 +105,39 @@ function core() {
   runInContext("var window = globalThis", context);
   for (const filename of ["core.min.js", "query-core.js"])
     runInContext(readFileSync(new URL("web/dcs/" + filename, import.meta.url), "utf8"), context, { filename });
-  return (loaded = { ...context.DcsPreview, parseSdbl: context.BslQueryBuilderCore.parseSdbl });
+  const { parseSdbl, tokenizeSdbl } = context.BslQueryBuilderCore;
+  return (loaded = { ...context.DcsPreview, parseSdbl, tokenizeSdbl });
+}
+
+export const queriesOf = ({ entries }) =>
+  [...entries.values()].filter((e) => e.item.kind === "DataSetQuery")
+    .map((e) => ({ id: e.id, text: valueOf(e, "query") ?? "", autoFill: e.item.autoFill }));
+
+function hasSelection(text) {
+  let tokens;
+  try {
+    tokens = core().tokenizeSdbl(text, { includeComments: false });
+  } catch {
+    // An unfinished query must still be writable.
+    return false;
+  }
+  let start = -1;
+  for (const [i, token] of tokens.entries()) {
+    if (token.raw === "{") {
+      const next = tokens[i + 1];
+      start = next?.type === "Keyword" && next.value === "SELECT" ? i : -1;
+    } else if (token.raw === "}") {
+      if (start >= 0 && i > start + 2) return true;
+      start = -1;
+    }
+  }
+  return false;
+}
+
+export function queryWarning({ id, text, autoFill }, tr = (text) => text) {
+  if (autoFill !== false || hasSelection(text)) return;
+  const message = tr('При autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} 1С может прервать формирование отчёта с ошибкой "Поле не найдено", даже если поле запроса указано в наборе. Установите autoFillFields=true или добавьте в запрос {ВЫБРАТЬ …}.');
+  return { id, code: "dcs-autofill", message: id + ". " + message };
 }
 
 /** Every addressable part of the schema by its id. */

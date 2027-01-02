@@ -53,9 +53,9 @@ export async function findProject(api, projectName, change = false) {
 }
 
 export async function checkObject(api, { projectName, ...args }) {
-  const { prefix } = await findProject(api, projectName);
+  const { prefix, entry } = await findProject(api, projectName);
   const result = await api("check-object", prefix + "Configuration.xml", args);
-  return reportWarning((route, path) => api(route, prefix + path), result, args);
+  return reportWarning((route, path) => api(route, prefix + path), result, args, entry);
 }
 
 export async function checkModule(api, args) {

@@ -2413,6 +2413,7 @@
   "Прерывистое наклонное": "Slanted steps",
   "Префикс имени": "Name prefix",
   "Префикс имён": "Name prefix",
+  "При autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} 1С может прервать формирование отчёта с ошибкой \"Поле не найдено\", даже если поле запроса указано в наборе. Установите autoFillFields=true или добавьте в запрос {ВЫБРАТЬ …}.": "With autoFillFields=false and no {ВЫБРАТЬ …} or {SELECT …} clause, 1C may stop generating the report with a \"Field not found\" error even if the query field is listed in the data set. Set autoFillFields=true or add {SELECT …} to the query.",
   "При активации": "On activation",
   "При активности": "When active",
   "При выделении нескольких ячеек": "When multiple cells are selected",
