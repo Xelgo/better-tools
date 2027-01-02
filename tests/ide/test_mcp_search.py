@@ -155,6 +155,28 @@ class McpSearch(McpArea):
         handler.gone.return_value = True
         self.assertIsNone(app.mcp_search.request(handler, dict(query="ёж", output="matches")))
 
+    @unittest.skipUnless(any((p / "node_modules/@modelcontextprotocol/server/package.json").is_file()
+                             for p in app.WEB.parents),
+                         "Direct MCP stdio needs the desktop SDK")
+    def test_regex_batch_closes_stdin_before_reply(self):
+        write(self.main, OBJECT, method("Вторая"))
+        args = dict(MAIN, query="Ёж|Вторая", regex=True)
+        messages = [
+            dict(id=1, method="initialize", params=dict(protocolVersion="2025-06-18",
+                 capabilities={}, clientInfo=dict(name="test", version="1"))),
+            dict(method="notifications/initialized", params={}),
+            dict(id=2, method="tools/call", params=dict(name=SEARCH, arguments=args)),
+        ]
+        data = "".join(json.dumps(dict(jsonrpc="2.0", **msg)) + "\n" for msg in messages)
+        batch = subprocess.run(["node", app.WEB.parent / "mcp.mjs", self.origin, self.key],
+                               input=data, capture_output=True, encoding="utf8", timeout=40, check=True)
+        replies = {r["id"]: r["result"] for r in map(json.loads, batch.stdout.splitlines())}
+        self.assertFalse(replies[2].get("isError"), replies[2])
+        result = replies[2]["structuredContent"]
+        self.assertEqual((result["total"], result["nextOffset"]), (2, None))
+        self.assertEqual({g["modulePath"]: [row["text"] for row in g["lines"]] for g in result["results"]},
+                         {COMMON: ["    Ёж();"], OBJECT: ["Процедура Вторая() Экспорт"]})
+
     def test_filters_and_totals(self):
         for path in (OBJECT, MANAGER, FORM, COMMAND, "Documents/Другой/Ext/ObjectModule.bsl",
                      "Ext/SessionModule.bsl", "InformationRegisters/Цены/Ext/RecordSetModule.bsl",
