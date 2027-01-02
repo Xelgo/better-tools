@@ -1,4 +1,6 @@
 // Only registered templates of the selected report in the selected project.
+import { open, queriesOf, queryWarning } from "./mcpDcsRead.mjs";
+
 export const mainDcs = "MainDataCompositionSchema";
 const property = (node, key) => node.props.find((p) => p.key === key)?.value;
 const reportPath = (fqn) => "Reports/" + fqn.split(".")[1] + ".xml";
@@ -6,8 +8,7 @@ export const schemaTemplate = (fqn, fields) => /^Report\.[^.]+\.Template\.[^.]+$
   fields?.findLast((p) => p.name.toLowerCase() === "templatetype")?.value === "DataCompositionSchema";
 const schemaFields = (op) => op.properties?.filter((p) => p.name.toLowerCase() === mainDcs.toLowerCase()) ?? [];
 
-async function templates(api, report) {
-  const path = reportPath(report);
+async function templates(api, report, path = reportPath(report)) {
   const members = (await api("children", path)).find((g) => g.type === "Template")?.children ?? [];
   const choices = [];
   for (const { label } of members) {
@@ -88,23 +89,41 @@ export function schemaHint(fqn) {
   return "Основная схема не задана. " + assignment(fqn);
 }
 
-export async function reportWarning(api, result, { offset = 0, limit = 100 }) {
-  if (!/^Report\.[^.]+$/.test(result.fqn)) return result;
-  const path = reportPath(result.fqn);
+export async function reportWarning(api, result, { offset = 0, limit = 100 }, entry) {
+  if (!/^(External)?Report\.[^.]+$/.test(result.fqn)) return result;
+  const external = result.project === "external";
+  const path = external ? entry : reportPath(result.fqn);
   // A broken or missing descriptor already has a finding from check-object.
   const doc = await api("document", path).catch(() => null);
   const owner = doc?.nodes?.[0];
-  if (owner?.kind !== "Report") return result;
-  if (property(owner, mainDcs) || property(owner, "DefaultForm") || property(owner, "ObjectBelonging") === "Adopted")
-    return result;
-  const [schema] = await templates(api, result.fqn);
-  if (!schema) return result;
-  // The remark follows the reader's findings, even when it falls on a page of its own.
-  if (offset <= result.total && result.total < offset + limit)
-    result.findings.push({ severity: "warning", code: "missing-main-dcs", path, line: null,
-      element: result.fqn, message: schemaHint(schema) });
-  result.total++;
-  result.warnings++;
+  if (owner?.kind !== result.fqn.split(".")[0]) return result;
+  const schemas = await templates(api, result.fqn, path);
+  // Append after the reader's findings, even on a separate page.
+  function append(finding) {
+    if (offset <= result.total && result.total < offset + limit)
+      result.findings.push({ severity: "warning", line: null, ...finding });
+    result.total++;
+    result.warnings++;
+  }
+  if (!external && schemas.length && !property(owner, mainDcs) && !property(owner, "DefaultForm") &&
+      property(owner, "ObjectBelonging") !== "Adopted")
+    append({ code: "missing-main-dcs", path, element: result.fqn, message: schemaHint(schemas[0]) });
+  for (const schema of schemas) {
+    const file = path.slice(0, -4) + "/Templates/" + schema.split(".").at(-1) + "/Ext/Template.xml";
+    const template = await api("document", file).catch(() => null);
+    if (!template?.schema) continue;
+    let queries;
+    try {
+      queries = queriesOf(open(template.schema));
+    } catch {
+      // A malformed template must not hide the reader's own findings.
+      continue;
+    }
+    for (const query of queries) {
+      const warning = queryWarning(query);
+      if (warning) append({ ...warning, path: file, element: schema });
+    }
+  }
   result.nextOffset = offset + limit < result.total ? offset + limit : null;
   return result;
 }
