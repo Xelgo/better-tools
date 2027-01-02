@@ -4,8 +4,11 @@ from difflib import get_close_matches
 from hashlib import sha256
 import json
 import re
+from sys import getsizeof
+from threading import Lock, Timer
 from time import monotonic
 from typing import NamedTuple
+from weakref import ref
 from xml.etree.ElementTree import ParseError
 
 from bsl_service import EXCLUDED_DIRS, _search_files, project_module
@@ -14,8 +17,8 @@ from module_methods import ENDINGS, Module, comment_start, line_breaks, line_sta
 
 MAX_BYTES = 128 * 1024
 PAGE_SECONDS = 30
-PAGE_METHODS = 250_000
-PAGE_BYTES = 128 * 1024 * 1024  # Source bytes represented by cached headers per project.
+PAGE_METHODS = 24_000
+PAGE_BYTES = 24 * 1024 * 1024  # Estimated retained headers across all projects in this reader.
 # Look ahead without consuming the name: a keyword in a comment can precede a real header.
 HEADER = re.compile(r"\b(?:" + "|".join(ENDINGS) + r")\b(?=\s*(?://[^\r\n]*[\r\n]\s*)*(\w+))", re.I)
 CONTEXT = {"наклиенте", "насервере", "насерверебезконтекста", "наклиентенасервере",
@@ -81,6 +84,70 @@ class Header(NamedTuple):
     decorators: tuple
 
 
+def header_bytes(revision, headers):
+    # Include the entry tuple and dictionary slot. Count shared strings conservatively.
+    cost = 128 + getsizeof(revision) + getsizeof(headers)
+    for header in headers:
+        cost += getsizeof(header) + sum(map(getsizeof, header))
+        cost += sum(map(getsizeof, header.labels)) + sum(map(getsizeof, header.decorators))
+    return cost
+
+
+class CachedPage(NamedTuple):
+    expires: float
+    entries: dict
+    count: int
+    cost: int
+
+
+class HeaderCache:
+    def __init__(self):
+        self.lock = Lock()
+        self.pages = {}
+        self.timer = None
+
+    def get(self, dump):
+        with self.lock:
+            page = self.pages.get(ref(dump))
+            return page.entries if page and page.expires > monotonic() else {}
+
+    def schedule(self, delay):
+        self.timer = Timer(delay, self.expire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def expire(self):
+        # One timer for the reader. A newer search can move the earliest deadline.
+        with self.lock:
+            self.timer = None
+            while self.pages:
+                key = next(iter(self.pages))
+                delay = self.pages[key].expires - monotonic()
+                if delay > 0:
+                    self.schedule(delay)
+                    return
+                del self.pages[key]
+
+    def put(self, dump, entries, count, cost):
+        with self.lock:
+            key = ref(dump)
+            self.pages.pop(key, None)
+            if not entries:
+                return
+            self.pages[key] = CachedPage(monotonic() + PAGE_SECONDS, entries, count, cost)
+            methods = sum(page.count for page in self.pages.values())
+            memory = sum(page.cost for page in self.pages.values())
+            while methods > PAGE_METHODS or memory > PAGE_BYTES:
+                previous = self.pages.pop(next(iter(self.pages)))
+                methods -= previous.count
+                memory -= previous.cost
+            if self.timer is None:
+                self.schedule(PAGE_SECONDS)
+
+
+_headers = HeaderCache()
+
+
 def declarations(text, needle, match):
     # A call alone is a common false positive. Parse only plausible declarations.
     def wanted(name):
@@ -127,9 +194,7 @@ def search(dump, skip, body, gone=None):
     support = dump.support
     exported = bool(body.get("exportOnly"))
     # Rewalk on every request. The native reader already hashes each matching file.
-    expires, cached = getattr(dump, "_method_search", (0, {}))
-    if expires <= monotonic():
-        cached = {}
+    cached = _headers.get(dump)
     current = {}
     remaining, budget = PAGE_METHODS, PAGE_BYTES
     for rel, revision in paths:
@@ -145,7 +210,7 @@ def search(dump, skip, body, gone=None):
                     headers = declarations(normalized(raw.decode("utf-8-sig")), needle, match)
                     if not headers:
                         continue
-                    entry = len(raw), headers
+                    entry = header_bytes(revision, headers), headers
             cost, headers = entry
             if revision not in current and len(headers) <= remaining and cost <= budget:
                 current[revision] = entry
@@ -165,7 +230,7 @@ def search(dump, skip, body, gone=None):
                     group.append((rel, revision, header))
         except (ValueError, OSError, ParseError):
             unread.append(rel)
-    dump._method_search = monotonic() + PAGE_SECONDS, current
+    _headers.put(dump, current, PAGE_METHODS - remaining, PAGE_BYTES - budget)
     page = []
     seen = set()
     for rel, revision, header in (exact + partial)[offset:offset + limit]:

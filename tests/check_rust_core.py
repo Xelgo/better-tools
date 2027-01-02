@@ -273,7 +273,10 @@ def paged_code_search(base):
     assert run(offset=3)["results"] == []
     assert run(caseSensitive=True)["total"] == 0
     assert run(wholeWord=False, skipComments=False, output="count") == dict(total=5, files=1)
-    assert run(moduleTypes=["manager"])["total"] == 0
+    empty = run(moduleTypes=["manager"])
+    assert empty["total"] == 0 and "moduleTypes" in empty["hint"]
+    assert "hint" not in run(query="Ничего", objects=["Документ.Заказ"])
+    assert "Document.Заказ" in run(query="Ничего", objects=["Document.Закз"])["hint"]
     assert run(query="Ё[жз]", regex=True, modulePath="заказ", objects=["Document.Заказ"], moduleTypes=["object"],
                output="files", includeExtensions=True)["results"] == [dict(projectName="Учёт", modulePath=rel, count=3)]
     # Rejecting boundaries or comments must not poison the shared literal-miss cache.

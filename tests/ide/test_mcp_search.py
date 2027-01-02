@@ -1,5 +1,11 @@
 """Saved code search through the MCP schemas, adapter and workspace reader."""
+from concurrent.futures import ThreadPoolExecutor
+import json
 import os
+import signal
+import subprocess
+import sys
+import unittest
 from unittest.mock import Mock, patch
 
 from test_mcp_modules import COMMON, OUTER, PURPOSE, McpArea, app, descriptor, method, write
@@ -10,6 +16,54 @@ OBJECT = "Documents/Заказ/Ext/ObjectModule.bsl"
 MANAGER = "Documents/Заказ/Ext/ManagerModule.bsl"
 FORM = "Documents/Заказ/Forms/Ввод/Ext/Form/Module.bsl"
 COMMAND = "Documents/Заказ/Commands/Печать/Ext/CommandModule.bsl"
+
+
+class RegexWorker(unittest.TestCase):
+    def test_parent_killed_during_match(self):
+        # Signal entry into the actual C call, then use EOF on the inherited pipe to observe exit.
+        worker = """
+import os, sys, mcp_regex
+def trace(frame, event, fn):
+    if event == "c_call" and fn.__name__ == "search" and getattr(fn.__self__, "pattern", "") == "(a+)+$":
+        sys.setprofile(None)
+        print(os.getpid(), file=sys.stderr, flush=True)
+sys.setprofile(trace)
+mcp_regex.worker()
+"""
+        parent = """
+import sys, mcp_regex, reader_processes
+start = reader_processes.start_service
+def instrumented(command, **options):
+    script = "import sys; sys.path.insert(0, sys.argv[1])\\n" + sys.argv[1]
+    return start([*command[:-1], "-c", script, sys.argv[2]], stderr=sys.stdout, **options)
+reader_processes.start_service = instrumented
+with mcp_regex.matcher("(a+)+$", False, False) as find:
+    find(["a" * 60 + "!"])
+"""
+        with ThreadPoolExecutor(1) as io, subprocess.Popen(
+                [sys.executable, "-B", "-c", parent, worker, app.WEB.parent],
+                cwd=app.WEB.parent, stdout=subprocess.PIPE) as proc:
+            pid = None
+            try:
+                pid = int(io.submit(proc.stdout.readline).result(timeout=10))
+                proc.kill()
+                proc.wait(timeout=3)
+                self.assertEqual(io.submit(proc.stdout.read).result(timeout=4), b"")
+                pid = None
+            finally:
+                proc.kill()
+                if pid:
+                    try:
+                        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                    except ProcessLookupError:
+                        pass
+
+    def test_startup_timeout(self):
+        with patch("mcp_regex.START_SECONDS", 0), patch("mcp_regex.ThreadPoolExecutor") as pool:
+            pool.return_value.__enter__.return_value.submit.return_value.result.side_effect = TimeoutError
+            with self.assertRaisesRegex(ValueError, "запустить процесс поиска"):
+                with app.mcp_search.mcp_regex.matcher("а", False, False):
+                    self.fail("Started without a handshake")
 
 
 class McpSearch(McpArea):
@@ -62,6 +116,34 @@ class McpSearch(McpArea):
         self.assertEqual((page["total"], page["nextOffset"]), (1002, None))
         self.assertEqual(page["results"][0]["lines"][0]["method"], "Другой")
 
+    def test_page_bytes_and_context(self):
+        block = ["    Ёж(); // " + "я" * 85] + ["    // " + "я" * 85] * 7
+        write(self.main, COMMON, method("Показать", "\n".join(block * 140) + "\n"))
+        args = dict(MAIN, query="ёж", contextLines=5, limit=1000)
+        first, = self.call((SEARCH, args))
+        self.assertTrue(first["truncated"])
+        rows = first["results"][0]["lines"]
+        self.assertEqual(first["nextOffset"], sum(1 for row in rows if row.get("match")))
+        last, = self.call((SEARCH, dict(args, offset=first["nextOffset"])))
+        self.assertIsNone(last["nextOffset"])
+        for page in (first, last):
+            self.assertEqual(page["total"], 140)
+            self.assertLessEqual(len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode()), 128 * 1024)
+        rows += last["results"][0]["lines"]
+        self.assertEqual([r["line"] for r in rows], list(range(1, 1120)))
+        self.assertEqual([r["line"] for r in rows if r.get("match")], list(range(2, 1122, 8)))
+
+    def test_files_page_bytes(self):
+        write(self.main, OBJECT, "Ёж")
+        write(self.main, MANAGER, "Ёж")
+        args = dict(MAIN, query="ёж", output="files")
+        with patch("mcp_search.MAX_BYTES", 270):
+            first, = self.call((SEARCH, args))
+            self.assertEqual(first["nextOffset"], 2)
+            last, = self.call((SEARCH, dict(args, offset=first["nextOffset"])))
+        self.assertIsNone(last["nextOffset"])
+        self.assertEqual([r["modulePath"] for r in first["results"] + last["results"]], sorted([COMMON, OBJECT, MANAGER]))
+
     def test_comments_in_strings_and_cancellation(self):
         text = ('#Если Сервер Тогда // Ёж\nТ = "Ссылка\n|http://Ёж"; // Ёж\n'
                 'Т = "Слово ""//Ёж"""; // Ёж\n#КонецЕсли')
@@ -98,6 +180,53 @@ class McpSearch(McpArea):
         self.assertEqual([g["modulePath"] for g in nested["results"]], [FORM])
         self.assertEqual(others, dict(project="configuration", total=4, files=2))
 
+    def test_unknown_filters_and_aliases(self):
+        write(self.main, OBJECT, "Ёж")
+        write(self.main, FORM, "Ёж")
+        args = dict(MAIN, query="ёж", output="count")
+        aliases = ["Документ.Заказ", "Documents", "Документы", "Документы.Заказ.Форма.Ввод", "ОбщиеМодули"]
+        replies = self.call(*[(SEARCH, dict(args, objects=[value])) for value in aliases])
+        self.assertEqual([r["total"] for r in replies], [2, 2, 2, 1, 1])
+        bad = [("objects", ["Doc"]), ("objects", ["Document.Заказ.ObjectModule"]),
+               ("moduleTypes", ["object", "objekt"]), ("moduleTypes", ["Module"]), ("moduleTypes", ["http"])]
+        for (key, values), reply in zip(bad, self.call(*[(SEARCH, dict(args, **{k: v})) for k, v in bad])):
+            self.assertIn(key, reply["error"])
+            self.assertIn(values[-1], reply["error"])
+            self.assertIn("Document" if key == "objects" else "HTTPService", reply["error"])
+        absent, mixed, path, empty, valid = self.call(
+            (SEARCH, dict(args, objects=["Document.Закз"])),
+            (SEARCH, dict(args, objects=["Document.Закз", "Document.Заказ"])),
+            (SEARCH, dict(args, modulePath="Documents/Закз")),
+            (SEARCH, dict(args, moduleTypes=["manager"])),
+            (SEARCH, dict(args, query="Пусто", objects=["Document.Заказ"])))
+        for reply in (absent, mixed):
+            self.assertIn("objects", reply["hint"])
+            self.assertIn("Document.Закз", reply["hint"])
+            self.assertIn("Document.Заказ", reply["hint"])
+        self.assertEqual(mixed["total"], 2)
+        self.assertIn("modulePath", path["hint"])
+        self.assertIn(OBJECT, path["hint"])
+        self.assertIn("moduleTypes", empty["hint"])
+        self.assertEqual(valid, dict(project="configuration", total=0, files=0))
+
+    def test_filter_guide(self):
+        guide, = self.call(("get_tool_guide", dict(toolName=SEARCH)))
+        fields = guide["schema"]["properties"]
+        self.assertIn("по строкам", fields["query"]["description"])
+        self.assertIn("128 КиБ", fields["offset"]["description"])
+        types = fields["moduleTypes"]["description"].rstrip(".").split(", ")
+        self.assertCountEqual(types, app.mcp_search.MODULE_TYPES.values())
+
+    def test_line_breaks(self):
+        plain, grouped, escaped, literal = self.call(
+            (SEARCH, dict(MAIN, query="Экспорт\n    Ёж")), (SEARCH, dict(MAIN, query="Экспорт\rЁж", offset=0)),
+            (SEARCH, dict(MAIN, query=r"Экспорт\r?\n\s+Ёж", regex=True)),
+            (SEARCH, dict(MAIN, query=r"\\n", regex=True)))
+        for reply in (plain, grouped):
+            self.assertIn("по строкам", reply["error"])
+        self.assertIn("по строкам", escaped["hint"])
+        self.assertNotIn("hint", literal)
+
     def test_linked_extensions_and_external(self):
         for name, owner in (("Дополнение", "main"), ("Отдельно", "")):
             root = self.main / name
@@ -119,6 +248,37 @@ class McpSearch(McpArea):
         self.assertEqual(external["project"], "external")
         self.assertEqual(external["results"][0]["modulePath"], OUTER)
         self.assertEqual(external["results"][0]["lines"][0]["method"], "Загрузить")
+        for name in ("Дополнение", "Обмен"):
+            error = self.ask(SEARCH, name, query="ёж", includeExtensions=True)["error"]
+            self.assertIn("includeExtensions", error)
+
+    def test_missing_and_unreadable_extension(self):
+        for name in ("Пропало", "Доступно"):
+            root = self.folder / name
+            write(root, "Configuration.xml", descriptor("Configuration", name, "<CommonModule>Общий</CommonModule>", PURPOSE))
+            write(root, COMMON, "Ёж")
+            self.attach("extension", root, owner="main")
+        missing = self.folder / "Пропало"
+        args = dict(MAIN, query="ёж", includeExtensions=True)
+        scandir = os.scandir
+
+        def listing(path):
+            if str(path) == str(missing):
+                raise PermissionError("denied")
+            return scandir(path)
+
+        with patch("os.scandir", listing):
+            denied, = self.call((SEARCH, dict(args, regex=True)))
+        missing.rename(self.folder / "Перенесено")
+        cached, = self.call((SEARCH, args))
+        key = next(p["id"] for p in self.ws.state["projects"] if p["label"] == missing.name)
+        self.ws.dumps.pop(key, None)
+        fresh, = self.call((SEARCH, args))
+        for reply in (denied, cached, fresh):
+            self.assertTrue(reply["incomplete"])
+            self.assertEqual(reply["unread"], [dict(projectName=missing.name, path="./")])
+            self.assertEqual(reply["total"], 2)
+            self.assertEqual([g["projectName"] for g in reply["results"]], ["Учёт", "Доступно"])
 
     def test_long_rows_and_support(self):
         write(self.main, OBJECT, " " * 600 + "Ёж();" + " " * 300)
@@ -158,6 +318,7 @@ class McpSearch(McpArea):
             (SEARCH, dict(MAIN, regex=True, query="x" * 513)))
         self.assertIn("регулярном выражении", bad["error"])
         self.assertIn("времени", slow["error"])
+        self.assertIn(OBJECT, slow["error"])
         self.assertEqual(ok["total"], 1)
         self.assertIn("512", long["error"])
         for reply in self.call(*[(SEARCH, dict(MAIN, query="ёж", **params))
