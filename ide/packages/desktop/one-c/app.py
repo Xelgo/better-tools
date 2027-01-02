@@ -57,7 +57,8 @@ import breakpoints
 import debug_agent
 import debug_measures
 import object_removal
-import module_methods
+from module_edits import module_update
+import mcp_methods
 import object_check
 import module_slots
 import bsl_definition
@@ -539,16 +540,6 @@ def commit(dump, rel, path, raw, updated, data, conflict, owner=None, *, resolve
         tmp.unlink(missing_ok=True)
 
 
-def module_update(raw, body):
-    if "method" in body:
-        return module_methods.edit(raw, body["method"])
-    text = body.get("text")
-    if not isinstance(text, str) or "\x00" in text:
-        raise ValueError(tr("Некорректный текст модуля"))
-    # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
-    return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), None
-
-
 def read_only_message(rel):
     if rel.endswith("/Ext/Form.xml"):
         return tr("Объект не редактируется по правилам поддержки")
@@ -598,7 +589,7 @@ def save(dump, body, preview=False):
         return tree_properties.Property(dump, rel, body["treeProperty"]).save(body, commit, conflict)
     if preview and path.suffix.lower() == ".bsl":
         conflict = tr("Модуль изменён на диске")
-    if "method" in body:
+    if "method" in body or "edits" in body:
         conflict = "Модуль изменён на диске, правка не записана. Прочитайте модуль заново и повторите с новой revision."
     if 'schedule' in body and (preview or dump.external or not scheduled_jobs.matches(rel)
                                or body.get('structure') or set(body) - {'path', 'revision', 'changes', 'orders', 'structure',
@@ -663,9 +654,9 @@ def save(dump, body, preview=False):
         data = dump.support
         if not dump.permission(rel, None, data)[0]:
             raise ValueError(read_only_message(rel))
-        updated, lines = module_update(codecs.BOM_UTF8, body)
+        updated, details = module_update(codecs.BOM_UTF8, body)
         commit(dump, rel, path, None, updated, data, conflict)
-        return dict(document(dump, rel, updated), **({"method": lines} if lines else {}))
+        return dict(document(dump, rel, updated), **details)
     if not path.is_file() or path != dump.root / rel or path.stat().st_nlink != 1:
         raise ValueError(tr('Файл отсутствует или является ссылкой'))
     raw = path.read_bytes()
@@ -733,7 +724,7 @@ def save(dump, body, preview=False):
         if "title" in body["bindCommand"]:
             result.update(missing_language(dump))
         return result
-    added_name = method_lines = adoption = None
+    added_name = module_details = adoption = None
     renames, copied = [], {}
     skipped = []
     if rel.endswith('/Ext/Form.xml') and (preview or body.get('structure')):
@@ -795,7 +786,7 @@ def save(dump, body, preview=False):
     else:
         projected=raw
     if path.suffix.lower() == '.bsl':
-        updated, method_lines = module_update(raw, body)
+        updated, module_details = module_update(raw, body)
     elif spreadsheet.is_template(path):
         changes = body.get('changes')
         updated = dcs.patch(raw, changes) if dcs.read(raw) is not None else spreadsheet.patch(raw, changes, dump)
@@ -820,8 +811,8 @@ def save(dump, body, preview=False):
             result.update(missing_language(dump))
     if skipped:
         result["skippedReferences"] = skipped
-    if method_lines:
-        result["method"] = method_lines
+    if module_details:
+        result.update(module_details)
     if added_name:
         result['addedElement'] = added_name
     # 同一份 XML 同时生成属性和导航节点，避免重排后用旧位置打开相邻的字段。
@@ -1136,7 +1127,7 @@ class Handler(WebFileHandler):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
         if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/bsl-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
-                                                 '/api/mcp-proxy','/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename')
+                                                 '/api/mcp-proxy','/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename','/api/methods')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -1305,6 +1296,9 @@ class Handler(WebFileHandler):
                     return
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
+                return
+            if self.path == '/api/methods':
+                self.reply(mcp_methods.request(self, body))
                 return
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))
@@ -1630,10 +1624,7 @@ class Handler(WebFileHandler):
                     with self.server.writer:
                         payload = self.api(path,rel)
                 if path == "/api/module" and parse_qs(url.query).get("tabs") == ["1"]:
-                    # Compare the complete text with Monaco's LF model. Never wait for windows under the writer lock.
-                    text = payload["text"].replace("\r\n", "\n").replace("\r", "\n")
-                    payload["textSha256"] = revision(text.encode())
-                    payload["tabs"] = self.server.modules.states(rel, payload["textSha256"])
+                    payload.update(mcp_methods.tab_state(self.server.modules, rel, payload["text"]))
                 self.reply(payload)
             else:
                 file=(WEB/(path[1:] or 'index.html')).resolve()
