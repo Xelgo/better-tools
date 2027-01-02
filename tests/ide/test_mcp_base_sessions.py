@@ -11,6 +11,7 @@ from test_mcp_modules import McpArea
 from test_snapshot_owner import Base
 from base_sessions import cluster_sessions, diagnose, lock_error
 from check_forms import descriptor, write
+from debug_launch import Launch
 from debug_session import DebugSession
 from infobase_sync import Update
 from platform_execution import DesignerBatch, IbsrvAgent
@@ -277,6 +278,12 @@ class BaseSessions(McpArea):
         self.assertEqual(diagnose(self.folder, {}, failure, Mock(database_update={}))[0], str(failure))
         agent = Mock(database_update={"stage": "apply"})
         self.assertNotIn("secret", diagnose(self.folder, {}, failure, agent)[0])
+
+    def test_debug_start_answer_hides_the_password_of_a_connection_string(self):
+        launch = Launch.__new__(Launch)
+        launch.app, launch.result, launch.ready, launch.done = {"base": {}}, {}, Event(), Event()
+        launch.finish("error", 'Usr="a";Pwd="secret";')
+        self.assertNotIn("secret", str(launch.result))
 
     def test_name_in_code_is_not_a_busy_base(self):
         self.bind(False)

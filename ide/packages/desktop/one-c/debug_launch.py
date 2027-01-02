@@ -15,7 +15,7 @@ import debug_measures
 import ide_settings
 import server_database
 import stop_rules
-from base_sessions import designer_busy, lock_error
+from base_sessions import designer_busy, lock_error, safe_text
 from language import tr
 from storage import root_key
 from workspace_mcp import allowed, settings_db
@@ -164,7 +164,8 @@ class Launch:
             return
         if message:
             try:
-                message = client_auth.redact(self.app["base"], message)
+                # Этот ответ читает агент: паролей строки соединения в нём нет.
+                message = safe_text(self.app["base"], client_auth.redact(self.app["base"], message))
             except (OSError, ValueError):
                 message = tr("Проверьте пароль в свойствах приложения.")
         self.result = dict(self.result, state=state, connected=False, message=message, next=next_call)
