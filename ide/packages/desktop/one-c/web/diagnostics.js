@@ -357,10 +357,12 @@ window.bslDiagnostics = (() => {
     void check(entry);
     let timer;
     const changes = model.onDidChangeContent(() => {
+      // A burst of MCP merges must not erase the draft report or keep postponing its replacement.
+      if (tab.mergingDraft && entry.typing) return;
       clearTimeout(timer);
       entry.pending = true;
       entry.failed = false;
-      replace(path);
+      if (!tab.mergingDraft) replace(path);
       if (projects.forPath(path)?.project.bslChecksDisabled) entry.pending = false;
       else {
         entry.typing = true;

@@ -477,6 +477,33 @@ class OutsideChanges(Browser):
             self.assertEqual(page.evaluate("bslDiagnostics.scanProcess(true).state"), "cancelled")
             self.assertEqual(page.evaluate("waiting.length"), 6)
 
+    def test_draft_markers_during_mcp_merges(self):
+        with self.session() as page:
+            page.evaluate("""() => {
+                bslContext.ensureStarted = async () => "ready";
+                window.messages = () => monaco.editor.getModelMarkers({resource:active.model.uri}).map(m => m.message);
+                window.pendingChecks = [];
+                bslContext.rpc = async ({action, text}) => {
+                    if (action !== "diagnostic" || !text.includes("// draft")) return {items: [], paths: []};
+                    const message = text.includes("Final") ? "final draft" : text.includes("First") ? "first" : "draft";
+                    if (message !== "draft") await new Promise(resolve => pendingChecks.push(resolve));
+                    return {paths: [], items: [{code:"ParseError", severity:1, message,
+                        range:{start:{line:0,character:0},end:{line:0,character:1}}}]};
+                };
+            }""")
+            open_module(page, COMMON)
+            page.evaluate("active.model.setValue('// draft\\n' + active.model.getValue())")
+            page.wait_for_function("messages().includes('draft')")
+            for index, name in enumerate(("First", "Final"), 1):
+                page.evaluate("""name => reloadModule(active, {text:active.savedText.replace(/Проба20|First/, name),
+                    support:active.support, revision:name, moduleEvents:active.moduleEvents}, {agent:true})""", name)
+                page.wait_for_function("n => pendingChecks.length === n", arg=index)
+                self.assertEqual(page.evaluate("messages()"), ["draft"])
+            page.evaluate("pendingChecks[1]()")
+            page.wait_for_function("messages().includes('final draft')")
+            page.evaluate("pendingChecks[0]()")
+            self.assertEqual(page.evaluate("messages()"), ["final draft"])
+
     def test_draft_baseline_and_reset(self):
         with self.session() as page:
             page.evaluate("""() => {

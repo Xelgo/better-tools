@@ -393,6 +393,61 @@ class CheckAfterWrite(McpArea):
             row, = check["diagnostics"]
             self.assertTrue(row["new"] and row["changed"])
 
+    def test_same_module_editor_then_waiting_write_then_next_reader(self):
+        server = self.server
+        self.file.write_bytes(b"disk")
+        read = dict(action="checkFile", saved=True, path=COMMON)
+        write = dict(read, checkDeadline=time.time() * 1000 + 20000, revision=app.revision(b"disk"))
+        editor = dict(action="diagnostic", path=COMMON, text="draft")
+        order = []
+        started, release, waiting = Event(), Event(), Event()
+        wait = server.buffer_gate.wait
+
+        def observe(timeout=None):
+            waiting.set()
+            return wait(timeout)
+
+        def report(uri, rel, text, check=None):
+            order.append("write" if check else text)
+            if len(order) == 1:
+                started.set()
+                self.assertTrue(release.wait(10))
+            self.assertEqual(server.versions[uri][1], text)
+            return dict(items=[remark(1, text)])
+
+        self.diagnose.side_effect = report
+        with patch.object(server.buffer_gate, "wait", observe), ThreadPoolExecutor(max_workers=4) as pool:
+            first = pool.submit(server.assist, read.copy())
+            queued = []
+            try:
+                self.assertTrue(started.wait(10))
+                for request in (write, editor, read):
+                    waiting.clear()
+                    queued.append(pool.submit(server.assist, request))
+                    self.assertTrue(waiting.wait(5))
+                self.assertEqual(server.buffer_users, 1)
+            finally:
+                release.set()
+            results = [task.result(10) for task in [first, *queued]]
+        self.assertEqual(order, ["disk", "draft", "write", "disk"])
+        self.assertEqual([r["items"][0]["code"] for r in results], ["disk", "disk", "draft", "disk"])
+        self.assertEqual(server.versions[self.uri][1], "draft")
+        self.assertEqual(server.buffer_users, 0)
+
+    def test_same_module_wait_uses_remaining_deadline(self):
+        self.file.write_bytes(b"disk")
+        body = dict(action="checkFile", saved=True, path=COMMON, revision=app.revision(b"disk"), checkDeadline=100250)
+        with self.server._buffers(self.uri), patch("bsl_documents.time") as clock, \
+                patch.object(self.server.buffer_gate, "wait_for", return_value=False) as waiting:
+            clock.time.return_value = 100
+            clock.monotonic.return_value = 0
+            self.assertEqual(self.server.assist(body), dict(state="timeout"))
+            waiting.assert_called_once()
+            self.assertEqual(waiting.call_args.kwargs["timeout"], 0.25)
+            self.assertEqual(self.server.buffer_users, 1)
+            self.assertFalse(self.server.documents[self.uri].checks)
+        self.diagnose.assert_not_called()
+
     def test_waiting_write_compares_after_editor_interrupts(self):
         first, second = self.overlapping_writes("interrupt")
         self.assertFalse(first["baseline"])
@@ -962,30 +1017,46 @@ class EditModuleSource(McpArea):
         self.assertFalse(server.pending)
         self.assertEqual(server.versions[uri][1], "// Черновик")
 
-    def test_new_write_supersedes_push_report_without_queue(self):
+    def test_new_write_supersedes_push_report_and_checks_latest(self):
         server = self.ws.language(self.ws.resolve(COMMON)[0])
         server.state, server.diagnostics = "ready", True
         uri = self.file.as_uri()
-        newer = []
+        checking, queued = Event(), Event()
+        wait = server.buffer_gate.wait
 
-        def supersede(futures, timeout):
+        def hold(futures, timeout):
             self.assertEqual(list(server.reports.values()), futures)
+            checking.set()
+            self.assertTrue(queued.wait(10))
+
+        def admit(timeout=None):
+            queued.set()
+            return wait(timeout)
+
+        def publish(**message):
+            if message["method"] in ("textDocument/didOpen", "textDocument/didChange") and queued.is_set():
+                server.reports[uri, message["params"]["textDocument"]["version"]].set_result([])
+
+        with patch.object(server, "_send", side_effect=publish) as send, \
+                patch.object(server.buffer_gate, "wait", admit), patch("bsl_documents.wait", side_effect=hold) as waiting, \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(self.change, dict(oldText="Сумма", newText="Цена"), check=True)
+            self.assertTrue(checking.wait(10))
             with client(self.origin, self.key) as other:
                 revision = other.call("read_module_source", **self.address)["revision"]
-                newer.append(other.call(EDIT, **self.address, revision=revision, check=True,
-                                        edits=[dict(oldText="Цена", newText="Стоимость")]))
-
-        with patch.object(server, "_send") as send, patch("bsl_documents.wait", side_effect=supersede) as waiting:
-            result = self.change(dict(oldText="Сумма", newText="Цена"), check=True)
+                newer = other.call(EDIT, **self.address, revision=revision, check=True,
+                                   edits=[dict(oldText="Цена", newText="Стоимость")])
+            result = first.result(10)
             waiting.assert_called_once()
-        self.assertTrue(result["saved"] and newer[0]["saved"])
-        self.assertEqual((result["check"]["state"], newer[0]["check"]["state"]), ("stale", "busy"))
-        self.assertEqual(self.retry_args(newer[0]), dict(self.address, important=True))
+        self.assertTrue(result["saved"] and newer["saved"])
+        self.assertEqual((result["check"]["state"], newer["check"]["state"]), ("stale", "checked"))
+        self.assertEqual(newer["check"]["revision"], newer["revision"])
         self.assertEqual([c.kwargs["method"] for c in send.call_args_list],
-                         ["textDocument/didOpen", "textDocument/didClose"])
+                         ["textDocument/didOpen", "textDocument/didClose", "textDocument/didOpen",
+                          "textDocument/didChange", "textDocument/didChange", "textDocument/didClose"])
         self.assertNotIn(uri, server.versions)
         self.assertFalse(server.reports)
-        self.assertEqual(self.read()["revision"], newer[0]["revision"])
+        self.assertEqual(self.read()["revision"], newer["revision"])
 
     def test_startup_has_its_own_deadline(self):
         script = """

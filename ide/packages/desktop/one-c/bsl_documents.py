@@ -5,7 +5,6 @@ from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import re
-import threading
 import time
 
 from bsl_dependencies import DESCRIPTOR
@@ -109,27 +108,69 @@ class SavedCheck:
         return future.result()
 
 
+class DocumentQueue:
+    """Only buffer_gate touches the queue. One batch of editors can pass the oldest check."""
+
+    def __init__(self):
+        self.active = False
+        self.editors = []
+        self.checks = []
+        self.batch = None
+
+    def locked(self):
+        return self.active
+
+    def next_request(self):
+        if self.active:
+            return None
+        if self.editors and (not self.checks or self.batch != 0):
+            return self.editors[0]
+        return self.checks[0] if self.checks else None
+
+    def enter(self, editor):
+        self.active = True
+        if editor and self.checks:
+            if self.batch is None:
+                self.batch = len(self.editors)
+            self.batch -= 1
+        else:
+            self.batch = None
+
+
 class Documents:
     @contextmanager
-    def _buffers(self, *, wait=True, editor=False, check=None):
-        # Different documents normally run in parallel. Only the temporary old text needs isolation.
+    def _buffers(self, uri=None, *, wait=True, editor=False, check=None):
+        # Admit a document and a buffer user together. Never wait for one while holding the other.
         with self.buffer_gate:
-            if self.cancel_baseline is not None:
-                if not wait:
-                    yield False
-                    return
-                # Wake the LSP wait immediately. Enter only after the saved buffer is back.
-                if editor and not self.cancel_baseline.done():
+            doc = self.documents.setdefault(uri, DocumentQueue())
+            queue = doc.editors if editor else doc.checks
+            ticket = object()
+            queue.append(ticket)
+            try:
+                if editor and self.cancel_baseline is not None and not self.cancel_baseline.done():
                     self.cancel_baseline.set_result(None)
                     self.buffer_gate.notify_all()
+
+                def available():
+                    return self.cancel_baseline is None and doc.next_request() is ticket
+
+                if not wait and not available():
+                    yield False
+                    return
                 timeout = check.deadline - time.monotonic() if check else None
-                if not self.buffer_gate.wait_for(lambda: self.cancel_baseline is None, timeout=timeout):
+                if not available() and not self.buffer_gate.wait_for(available, timeout=timeout):
                     raise TimeoutError
-            self.buffer_users += 1
+                doc.enter(editor)
+                self.buffer_users += 1
+            finally:
+                queue.remove(ticket)
+                if not doc.active:
+                    self.buffer_gate.notify_all()
         try:
             yield True
         finally:
             with self.buffer_gate:
+                doc.active = False
                 self.buffer_users -= 1
                 self.buffer_gate.notify_all()
 
@@ -226,6 +267,9 @@ class Documents:
         with self.buffer_gate:
             if self.cancel_baseline is not None or check.remaining() <= 1:
                 return False
+            # Let editors and requests woken by the last comparison enter before the next preview.
+            if any(doc.editors or doc.next_request() for doc in self.documents.values()):
+                return False
             self.cancel_baseline = check.cancel = Future()
             preview.callback(self._release_baseline)
             # Let the active project check finish, without admitting the next file ahead of us.
@@ -310,26 +354,18 @@ class Documents:
             elif not self.skip_analyzer and draft != text:
                 self._sync(uri, draft)
 
-    def _check_write(self, body, uri, path, lock):
-        # Never queue behind a check or an editor of the same document.
-        if lock.locked():
-            return dict(state="busy")
+    def _check_write(self, body, uri, path):
         try:
             check = SavedCheck(body, path)
             check.remaining()
             if self.external_root:
                 self._refresh_external()
             # Keep the document free while waiting so its editor can interrupt the comparison.
-            with self._buffers(check=check):
+            with self._buffers(uri, check=check):
                 check.remaining()
                 if self.state != "ready":
                     return dict(state="failed")
-                if not lock.acquire(blocking=False):
-                    return dict(state="busy")
-                try:
-                    return self._check_file(uri, body["path"], path, True, check)
-                finally:
-                    lock.release()
+                return self._check_file(uri, body["path"], path, True, check)
         except StaleCheck:
             return dict(state="stale")
         except TimeoutError:
@@ -340,9 +376,7 @@ class Documents:
     def receiver_types(self, path, text, positions):
         """Read hovers from one saved module without replacing an editor draft."""
         uri = path.as_uri()
-        with self.requests:
-            lock = self.documents.setdefault(uri, threading.Lock())
-        with lock, self._buffers(editor=True):
+        with self._buffers(uri, editor=True):
             _, draft = self.versions.get(uri, (0, None))
             if draft is not None and draft.replace("\r\n", "\n") != text.replace("\r\n", "\n"):
                 return {}
@@ -417,10 +451,8 @@ class Documents:
             return dict(skipped=True, items=[])
         # Serialize the open/change/request/close sequence per file. A project
         # check must not hold up completion in an unrelated editor.
-        with self.requests:
-            lock = self.documents.setdefault(uri, threading.Lock())
         if action == 'checkFile' and body.get('saved') and 'checkDeadline' in body:
-            return self._check_write(body, uri, path, lock)
+            return self._check_write(body, uri, path)
         if self.external_root and action in ('close','checkFile'):
             self._refresh_external()
         if (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')) and not self.dump.permission(
@@ -428,7 +460,7 @@ class Documents:
             return dict(skipped=True,items=[])
         preview = body.get('preview') is True and action in (
             'diagnostic', 'hover', 'signatureHelp', 'documentHighlight')
-        with lock, self._buffers(editor=action != "checkFile"), self._preview_buffer(uri, preview):
+        with self._buffers(uri, editor=action != "checkFile"), self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
                 if body.get('track'):
