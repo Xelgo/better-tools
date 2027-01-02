@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Event
 import time
 from urllib.parse import quote
 import unittest
@@ -113,6 +114,40 @@ class CheckAfterWrite(McpArea):
                 self.assertEqual({d["code"]: d["line"] for d in result["diagnostics"]},
                                  {"Spans": 1, "SemicolonPresence": 4, "Style": 4, "Warning": 4})
                 self.assertTrue(all(d["changed"] and "new" not in d for d in result["diagnostics"]))
+
+    def test_changed_semicolon_before_old_errors_at_limit(self):
+        for count in (100, 101):
+            with self.subTest(errors=count):
+                prefix = "// old\n" * 499
+                self.file.write_bytes((prefix + method("Расчёт", "А()\nБ();\n")).encode())
+                errors = [remark(i, "OldError", 1) for i in range(1, count + 1)]
+                self.diagnose.side_effect = [
+                    dict(items=[*errors, remark(502, "SemicolonPresence", 3)]),
+                    dict(items=[*errors, remark(501, "SemicolonPresence", 3)]),
+                ]
+                result = self.save(METHOD, action="replace", name="Расчёт", source=method("Расчёт", "А();\nБ()\n"))
+                self.assertTrue(result["baseline"])
+                self.assertEqual((result["shown"], result["hidden"]), (100, count - 99))
+                self.assertEqual(result["hiddenBySeverity"], dict(error=count - 99, warning=0, info=0, hint=0))
+                self.assertNotIn("hiddenChanged", result)
+                row, old = result["diagnostics"]
+                self.assertEqual((row["code"], row["line"], row["changed"]), ("SemicolonPresence", 502, True))
+                self.assertNotIn("new", row)
+                self.assertEqual(old["lines"], [[i, 1] for i in range(1, 100)])
+
+    def test_hidden_changed_and_new_overlap(self):
+        self.file.write_bytes(b"old\n" + b"same\n" * 100)
+        self.diagnose.side_effect = [
+            dict(items=[remark(1, "SemicolonPresence", 3), remark(1, "Style", 4),
+                        *(remark(i, "NewError", 1) for i in range(2, 102))]),
+            dict(items=[remark(1, "SemicolonPresence", 3)]),
+        ]
+        result = self.save(EDIT, edits=[dict(oldText="old", newText="new")])
+        self.assertEqual((result["shown"], result["hidden"]), (100, 2))
+        self.assertEqual((result["hiddenNew"], result["hiddenChanged"]), (1, 2))
+        self.assertEqual(result["hiddenBySeverity"], dict(error=0, warning=0, info=1, hint=1))
+        row, = result["diagnostics"]
+        self.assertEqual((row["code"], row["new"]), ("NewError", True))
 
     def test_distant_edits_and_repeated_messages(self):
         for tool in (EDIT, WHOLE):
@@ -251,6 +286,7 @@ class CheckAfterWrite(McpArea):
         self.assertLess(result["shown"], 20)
         self.assertEqual(result["total"], 4000)
         self.assertEqual(result["hiddenNew"], 4000 - result["shown"])
+        self.assertEqual(result["hiddenChanged"], result["hiddenNew"])
         self.assertEqual(result["hiddenBySeverity"]["info"], result["hiddenNew"])
         self.assertIn("check_module", result["hint"])
 
@@ -287,6 +323,111 @@ class CheckAfterWrite(McpArea):
             waiting.assert_called_once()
         self.assertEqual((result["baseline"], result["shown"]), (True, 0))
         self.assertEqual(self.server.buffer_users, 0)
+
+    def overlapping_writes(self, outcome="complete"):
+        other = self.file.with_name("Other.bsl")
+        self.file.write_bytes(b"old")
+        other.write_bytes(b"before")
+        server = self.server
+        server.pull = True
+        server.versions[self.uri] = (1, "// draft")
+        server.versions[other.as_uri()] = (2, "// other draft")
+        comparing, waiting = Event(), Event()
+        wait = server.buffer_gate.wait
+
+        def observe_wait(timeout):
+            waiting.set()
+            return wait(timeout)
+
+        def report(uri, rel, text, check):
+            if text == "old":
+                return server._request("textDocument/diagnostic", {}, check=check)
+            if uri != self.uri:
+                self.assertNotEqual(server.versions[self.uri][1], "old")
+            return dict(items=[] if text == "before" else [remark(1, "Warning")])
+
+        def save(file, text):
+            args = dict(self.address, modulePath=Path(COMMON).with_name(file.name).as_posix(),
+                        revision=app.revision(file.read_bytes()), source=text, check=True)
+            reply, = self.call((WHOLE, args))
+            self.assertTrue(reply["saved"], reply)
+            self.assertEqual(reply["revision"], app.revision(file.read_bytes()))
+            return reply["check"]
+
+        self.diagnose.side_effect = report
+        server._send.side_effect = lambda **msg: comparing.set() if "id" in msg else None
+        # Starting the second MCP process must not consume the first comparison's two seconds.
+        with patch("bsl_documents.time") as clock, patch.object(server.buffer_gate, "wait", observe_wait), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            clock.time.side_effect = time.time
+            clock.monotonic.return_value = 0
+            first = pool.submit(save, self.file, "new")
+            self.assertTrue(comparing.wait(10))
+            pending, = server.pending.values()
+            try:
+                second = pool.submit(save, other, "after")
+                self.assertTrue(waiting.wait(10))
+                self.assertFalse(server.documents[other.as_uri()].locked())
+                self.assertEqual(server.buffer_users, 1)
+            finally:
+                if outcome == "fail":
+                    server._fail("Analyzer closed")
+                    pending.set_exception(RuntimeError("Analyzer closed"))
+                elif outcome == "interrupt":
+                    server.assist(dict(action="close", path=Path(COMMON).with_name("Editor.bsl").as_posix()))
+                else:
+                    pending.set_result(dict(items=[]))
+            checks = first.result(10), second.result(10)
+        self.assertEqual(server.versions[self.uri][1], "// draft")
+        self.assertEqual(server.versions[other.as_uri()][1], "// other draft")
+        self.assertFalse(server.pending)
+        self.assertIsNone(server.cancel_baseline)
+        self.assertEqual(server.buffer_users, 0)
+        self.assertFalse(any(lock.locked() for lock in server.documents.values()))
+        return checks
+
+    def test_two_writes_compare_different_modules(self):
+        for check in self.overlapping_writes():
+            self.assertEqual(check["state"], "checked")
+            self.assertTrue(check["baseline"])
+            row, = check["diagnostics"]
+            self.assertTrue(row["new"] and row["changed"])
+
+    def test_waiting_write_compares_after_editor_interrupts(self):
+        first, second = self.overlapping_writes("interrupt")
+        self.assertFalse(first["baseline"])
+        self.assertTrue(second["baseline"])
+        self.assertIn("$/cancelRequest", [call.kwargs["method"] for call in self.server._send.call_args_list])
+
+    def test_analyzer_stops_while_another_write_waits(self):
+        first, second = self.overlapping_writes("fail")
+        self.assertFalse(first["baseline"])
+        self.assertEqual(second["state"], "failed")
+        self.assertEqual(self.diagnose.call_count, 2)
+
+    def test_write_deadline_expires_waiting_for_comparison(self):
+        self.file.write_bytes(b"new")
+        body = dict(path=COMMON, action="checkFile", saved=True, revision=app.revision(b"new"),
+                    before=dict(text="old"), checkDeadline=100250)
+        self.server.cancel_baseline = Future()
+        self.addCleanup(self.server._release_baseline)
+        with patch("bsl_documents.time") as clock, patch.object(self.server.buffer_gate, "wait_for") as waiting:
+            clock.time.return_value = 100
+            clock.monotonic.return_value = 0
+
+            def expire(predicate, timeout):
+                self.assertFalse(predicate())
+                self.assertEqual(timeout, 0.25)
+                clock.monotonic.return_value = timeout
+                return False
+
+            waiting.side_effect = expire
+            self.assertEqual(self.server.assist(body), dict(state="timeout"))
+            waiting.assert_called_once()
+        self.assertFalse(self.server.cancel_baseline.done())
+        self.assertEqual(self.server.buffer_users, 0)
+        self.server._send.assert_not_called()
+        self.diagnose.assert_not_called()
 
     def test_editor_interrupts_only_the_optional_check(self):
         self.file.write_bytes(b"old")

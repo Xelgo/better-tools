@@ -111,7 +111,7 @@ class SavedCheck:
 
 class Documents:
     @contextmanager
-    def _buffers(self, *, wait=True, editor=False):
+    def _buffers(self, *, wait=True, editor=False, check=None):
         # Different documents normally run in parallel. Only the temporary old text needs isolation.
         with self.buffer_gate:
             if self.cancel_baseline is not None:
@@ -122,7 +122,9 @@ class Documents:
                 if editor and not self.cancel_baseline.done():
                     self.cancel_baseline.set_result(None)
                     self.buffer_gate.notify_all()
-                self.buffer_gate.wait_for(lambda: self.cancel_baseline is None)
+                timeout = check.deadline - time.monotonic() if check else None
+                if not self.buffer_gate.wait_for(lambda: self.cancel_baseline is None, timeout=timeout):
+                    raise TimeoutError
             self.buffer_users += 1
         try:
             yield True
@@ -313,26 +315,31 @@ class Documents:
                 self._sync(uri, draft)
 
     def _check_write(self, body, uri, path, lock):
-        # A bounded write response must not leave workers queued behind the editor or another check.
-        if not lock.acquire(blocking=False):
+        # Never queue behind a check or an editor of the same document.
+        if lock.locked():
             return dict(state="busy")
         try:
             check = SavedCheck(body, path)
             check.remaining()
             if self.external_root:
                 self._refresh_external()
-            with self._buffers(wait=False) as available:
-                if not available:
+            # Keep the document free while waiting so its editor can interrupt the comparison.
+            with self._buffers(check=check):
+                check.remaining()
+                if self.state != "ready":
+                    return dict(state="failed")
+                if not lock.acquire(blocking=False):
                     return dict(state="busy")
-                return self._check_file(uri, body["path"], path, True, check)
+                try:
+                    return self._check_file(uri, body["path"], path, True, check)
+                finally:
+                    lock.release()
         except StaleCheck:
             return dict(state="stale")
         except TimeoutError:
             return dict(state="timeout")
         except (RuntimeError, OSError):
             return dict(state="failed")
-        finally:
-            lock.release()
 
     def receiver_types(self, path, text, positions):
         """Read hovers from one saved module without replacing an editor draft."""
