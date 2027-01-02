@@ -8,7 +8,8 @@
 //
 // The page also takes the keys that would otherwise reach nobody: a copy or a cut of nothing
 // wipes the clipboard, and the menu does not get the keys of a detached panel. The first is
-// stopped, the second goes to the shell, which runs the item of the menu.
+// stopped, the second goes to the shell, which runs the item of the menu. Escape in a search
+// field of a dialog is the third: WebKit keeps it, so the page clears the field or closes.
 window.keyLayout = (() => {
   const signs = { Backquote: 192, Minus: 189, Equal: 187, BracketLeft: 219, BracketRight: 221,
     Backslash: 220, Semicolon: 186, Quote: 222, Comma: 188, Period: 190, Slash: 191 };
@@ -179,6 +180,42 @@ window.keyLayout = (() => {
   const ignored = event => event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph");
   const shortcut = (event, mac) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 
+  // A dialog can stop the key without handling it. Otherwise let the page take it first.
+  function afterHandlers(event, win, dialog, run) {
+    const scope = dialog || win;
+    const fallback = next => {
+      if (next !== event || event.defaultPrevented) return;
+      if (!dialog || event.cancelBubble) return run();
+      // Format help lets the key bubble to the builder, which stops it.
+      afterHandlers(event, win, dialog.parentElement?.closest("dialog[open]"), run);
+    };
+    scope.addEventListener("keydown", fallback, { once: true });
+    setTimeout(() => scope.removeEventListener("keydown", fallback));
+  }
+
+  // WebKit can consume Escape even in an empty search field, so the dialog gets no cancel.
+  function searchEscape(event, win, state) {
+    const field = event.target;
+    // Closing a nested dialog can return focus to a button in the parent.
+    if (!event.repeat) state.searchEscape = false;
+    else if (state.searchEscape && field.closest?.("dialog[open]")) return event.preventDefault();
+    if (!field.matches?.("input[type=search]")) return;
+    const dialog = field.closest("dialog");
+    if (!dialog?.open) return;
+    afterHandlers(event, win, dialog, () => {
+      if (!dialog.open || field !== win.document.activeElement) return;
+      event.preventDefault();
+      if (event.repeat || ignored(event)) return;
+      if (field.value) {
+        field.value = "";
+        field.dispatchEvent(new win.Event("input", { bubbles: true }));
+      } else {
+        state.searchEscape = true;
+        if (dialog.dispatchEvent(new win.Event("cancel", { cancelable: true })) && dialog.open) dialog.close();
+      }
+    });
+  }
+
   /** Frame events never bubble to the window that owns the menu. */
   function frame(win, { textHistory = false } = {}) {
     const controller = new AbortController();
@@ -204,6 +241,7 @@ window.keyLayout = (() => {
     const mac = /Mac/.test(navigator.platform);
     const state = {};
     win.addEventListener("keydown", event => {
+      if (event.key === "Escape") return searchEscape(event, win, state);
       if (ignored(event)) return;
       // Only Monaco needs the code of a Ctrl+Alt letter. Leave Alt out of the page fallback.
       if (event.altKey) {
@@ -215,22 +253,15 @@ window.keyLayout = (() => {
       if (!shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
-      // These dialogs stop every key before it reaches the window. Run field history after
-      // the nearest dialog's own handler, which can still cancel the key.
-      const dialog = event.target.closest?.("#queryDialog, #querySub, #formatDialog");
-      const scope = dialog && command(event, mac) ? dialog : win;
-      // Let the page take the key first. A stopped event must not leave a fallback for the next key.
-      const fallback = next => {
-        if (next !== event || event.defaultPrevented) return;
+      const dialog = event.target.closest?.("dialog[open]");
+      afterHandlers(event, win, dialog, () => {
         if (mac && fieldBoundary(event)) return;
         if (emptyCopy(event)) return;
         if (!mac && !panel && linuxEditorClipboard(event)) return;
         // In the main window the keys reach the menu by themselves.
         if (mac && panel && menuKey(event, panel)) return;
         undo(event, mac);
-      };
-      scope.addEventListener("keydown", fallback, { once: true });
-      setTimeout(() => scope.removeEventListener("keydown", fallback));
+      });
     }, true);
   }
 

@@ -9,7 +9,7 @@ put the page into the Linux or the Mac window as the shell does.
 import sys
 import unittest
 
-from test_module_panel import Browser, COMMON, DOCUMENT, expect, open_module
+from test_module_panel import Browser, COMMON, DOCUMENT, descriptor, expect, open_module, write
 from test_copy_attributes import BRIDGE, edit
 from test_sheet_borders import SAMPLES, open_sheet, select, write_sheet
 
@@ -163,6 +163,99 @@ class KeyLayout(Browser):
             self.fire(page, "KeyV", "м")
             self.assertEqual(page.evaluate("window.btDesktop.clipboardKeys"), ["c", "x", "v"])
 
+    def check_search_escape(self, page, dialog, selector, rows):
+        # A synthetic key has no browser default: neither clearing the search nor cancelling the dialog.
+        field = page.locator(selector)
+        expect(field).to_be_focused()
+        expect(field).to_have_value("")
+        page.locator(dialog).evaluate("""d => {
+            window.cancels = 0;
+            d.addEventListener("cancel", e => { if (++cancels === 1) e.preventDefault(); });
+        }""")
+        self.assertTrue(self.press(page, "Escape", "Escape", selector))
+        self.assertEqual(page.evaluate("cancels"), 1)
+        expect(page.locator(dialog)).to_be_visible()
+        items = page.locator(rows)
+        expect(items.first).to_be_attached()
+        count = items.count()
+        field.fill("zzzNoSuchEntry")
+        expect(items).to_have_count(0)
+        self.assertTrue(self.press(page, "Escape", "Escape", selector))
+        expect(field).to_have_value("")
+        expect(items).to_have_count(count)
+        expect(field).to_be_focused()
+        self.assertEqual(page.evaluate("cancels"), 1)
+        self.assertTrue(self.press(page, "Escape", "Escape", selector))
+        self.assertEqual(page.evaluate("cancels"), 2)
+        expect(page.locator(dialog)).to_be_hidden()
+
+    def test_module_event_search_escape(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            open_module(page)
+            page.evaluate('editor.getAction("one-c.module-event").run()')
+            self.check_search_escape(page, "#wsDialog", "#moduleEventSearch", "#moduleEventList option")
+
+    def test_criterion_search_escape(self):
+        config = self.root / "Configuration.xml"
+        write(self.root, config.name, config.read_text("utf-8-sig").replace(
+            "</ChildObjects>", "<FilterCriterion>Отбор</FilterCriterion></ChildObjects>"))
+        write(self.root, "FilterCriteria/Отбор.xml", descriptor("FilterCriterion", "Отбор", properties=(
+            "<Type><v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>50</v8:Length>"
+            "<v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers></Type><Content/>")))
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate('async () => { await show(await resolveFileNode("FilterCriteria/Отбор.xml"), "object"); }')
+            page.click("#objectPage .criterionChoice")
+            self.check_search_escape(page, "#criterionDialog", "#criterionSearch", "#criterionTree input[type=checkbox]")
+
+    def test_search_escape_respects_key_handlers(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate("""() => {
+                const dialog = $("criterionDialog");
+                dialog.showModal();
+                $("criterionSearch").focus();
+                document.addEventListener("keydown", e => e.preventDefault(), {once: true});
+            }""")
+            for init in ({}, {"isComposing": True}, {"repeat": True}):
+                self.assertTrue(self.press(page, "Escape", "Escape", "#criterionSearch", **init))
+                expect(page.locator("#criterionDialog")).to_be_visible()
+            self.assertTrue(self.press(page, "Escape", "Escape", "#criterionSearch"))
+            expect(page.locator("#criterionDialog")).to_be_hidden()
+
+    def test_nested_search_escape(self):
+        with self.session() as page:
+            self.native(page, MAC)
+            page.evaluate('queryEditor.openProject(projects.nodes.find(n => n.workspaceId === "main"))')
+            expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+            page.fill("#querySearch", DOCUMENT)
+            page.locator("#queryCatalog .qsource").dblclick()
+            page.locator("#queryFields").get_by_text("Товары", exact=True).dblclick()
+            search = "#querySub input[type=search]"
+            expect(page.locator(search)).to_be_focused()
+            self.assertTrue(self.press(page, "Escape", "Escape", search))
+            expect(page.locator("#querySub")).to_be_hidden()
+            expect(page.locator("#queryDialog")).to_be_visible()
+            self.assertTrue(self.press(page, "Escape", "Escape", "#queryDialog :focus", repeat=True))
+            expect(page.locator("#queryDialog")).to_be_visible()
+            page.locator("#queryFieldSearch").focus()
+            self.assertTrue(self.press(page, "Escape", "Escape", "#queryFieldSearch"))
+            expect(page.locator("#queryDialog")).to_be_hidden()
+
+    def test_search_escape_without_fallback(self):
+        with self.session() as page:
+            self.window(page)
+            page.locator("#filterProps").focus()
+            self.assertFalse(self.press(page, "Escape", "Escape", "#filterProps"))
+        for script in (None, GTK.replace("Linux x86_64", "Win32")):
+            with self.subTest(script=script), self.session() as page:
+                if script:
+                    self.native(page, script)
+                page.evaluate('() => { $("criterionDialog").showModal(); $("criterionSearch").focus(); }')
+                self.assertFalse(self.press(page, "Escape", "Escape", "#criterionSearch"))
+                expect(page.locator("#criterionDialog")).to_be_visible()
+
     def test_search_fields_undo_typing(self):
         with self.session() as page:
             self.window(page)
@@ -210,6 +303,25 @@ class KeyLayout(Browser):
                     self.assertEqual(field.input_value(), "zzz" + before)
                     expect(field).to_be_focused()
                 self.assertEqual(page.evaluate("escapedKeys"), [])
+
+    def test_mac_query_field_keys(self):
+        with self.session() as page:
+            self.native(page, MAC)
+            page.evaluate('queryEditor.openProject(projects.nodes.find(n => n.workspaceId === "main"))')
+            expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+            page.click("#queryPreview")
+            field = page.locator("#queryText")
+            field.focus()
+            page.keyboard.insert_text("1")
+            before = field.input_value()
+            self.assertFalse(self.meta(page, "Home", "Home"))
+            self.assertEqual(field.evaluate("f => [f.selectionStart, f.selectionEnd]"), [0, 0])
+            page.keyboard.insert_text("zzz")
+            self.assertEqual(field.input_value(), "zzz" + before)
+            self.assertFalse(self.meta(page, "KeyZ", "z"))
+            self.assertEqual(field.input_value(), before)
+            self.assertFalse(self.meta(page, "KeyZ", "Z", shiftKey=True))
+            self.assertEqual(field.input_value(), "zzz" + before)
 
     def test_field_history_stops_at_the_next_field(self):
         with self.session() as page:
@@ -689,6 +801,86 @@ class KeyLayout(Browser):
                     self.select_all(page)
                     self.assertFalse(self.press(page, "KeyC", "c", **keys))
                     self.assertFalse(self.press(page, "KeyX", "x", **keys))
+
+    def check_dialog_copy(self, page, dialog, button, keys, field=None):
+        expect(page.locator(dialog)).to_be_visible()
+        for key in ("c", "с"):
+            with self.subTest(dialog=dialog, button=button, key=key):
+                page.locator(button).focus()
+                page.evaluate("getSelection().removeAllRanges()")
+                self.assertTrue(self.press(page, "KeyC", key, button, **keys))
+                self.assertTrue(self.press(page, "KeyC", key, dialog, **keys))
+                self.assertTrue(self.press(page, "KeyX", "x" if key == "c" else "ч", button, **keys))
+                page.locator(dialog + " strong").first.evaluate("s => getSelection().selectAllChildren(s)")
+                self.assertFalse(self.press(page, "KeyC", key, button, **keys))
+                page.evaluate("getSelection().removeAllRanges()")
+                if field:
+                    page.locator(field).first.focus()
+                    self.assertFalse(self.press(page, "KeyC", key, field, **keys))
+
+    def test_builder_copy(self):
+        for platform, keys in ((GTK, {"ctrlKey": True}), (MAC, {"metaKey": True})):
+            with self.subTest(keys=keys), self.session() as page:
+                self.native(page, platform)
+                page.evaluate('queryEditor.openProject(projects.nodes.find(n => n.workspaceId === "main"))')
+                expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+                self.check_dialog_copy(page, "#queryDialog", "#queryHelp", keys, "#querySearch")
+                page.fill("#querySearch", DOCUMENT)
+                self.check_dialog_copy(page, "#queryDialog", "#queryCatalog .qsource", keys)
+                page.click("#queryNested")
+                self.check_dialog_copy(page, "#querySub", "#querySub .qbar:last-child button:last-child",
+                                       keys, "#querySub textarea")
+                page.evaluate('$("querySub").close()')
+                page.click("#queryHelp")
+                self.check_dialog_copy(page, "#querySub", "#querySub button", keys)
+                page.click("#querySub button")
+                page.click("#queryPreview")
+                page.fill("#queryText", "ВЫБРАТЬ 1")
+                page.click("#queryScheme")
+                self.check_dialog_copy(page, "#querySchemeDialog", "#querySchemeClose", keys)
+                page.click("#querySchemeClose")
+                page.evaluate('$("queryDialog").close()')
+                page.evaluate('formatEditor.open("")')
+                self.check_dialog_copy(page, "#formatDialog", "#formatHelp", keys, "#formatText")
+                page.click("#formatHelp")
+                self.check_dialog_copy(page, "#formatHelpDialog", "#formatHelpDialog button", keys)
+
+    def test_question_and_progress_copy(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate('() => { ask("Continue?", {title: "Question", yes: "OK"}); }')
+            self.check_dialog_copy(page, "dialog.question", "dialog.question .yes", {"ctrlKey": True})
+            page.click("dialog.question .yes")
+            # With no previous replacement the progress dialog lives only during this call.
+            prevented = page.evaluate("""async () => {
+                const results = [];
+                document.addEventListener("focusin", e => {
+                    if (!e.target.closest("#replaceProgress")) return;
+                    getSelection().removeAllRanges();
+                    for (const key of ["c", "с"]) {
+                        const init = {key, code: "KeyC", ctrlKey: true, bubbles: true, cancelable: true};
+                        results.push(!e.target.dispatchEvent(new KeyboardEvent("keydown", init)));
+                    }
+                });
+                await $("replaceUndo").onclick();
+                return results;
+            }""")
+            self.assertEqual(prevented, [True, True])
+
+    def test_dialog_copy_respects_page_handler(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate("""() => {
+                $("criterionDialog").showModal();
+                getSelection().removeAllRanges();
+                document.addEventListener("keydown", e => {
+                    window.copyTaken = !e.defaultPrevented;
+                    e.preventDefault();
+                }, {once: true});
+            }""")
+            self.assertTrue(self.press(page, "KeyC", "c", "#criterionDialog", ctrlKey=True))
+            self.assertTrue(page.evaluate("window.copyTaken"))
+            self.assertTrue(self.press(page, "KeyC", "c", "#criterionDialog", ctrlKey=True))
 
     def test_selected_text_of_a_frame_is_copied(self):
         """The preview of a form passes on the keys of its frame: the selection there counts."""
