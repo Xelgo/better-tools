@@ -1,6 +1,9 @@
 // Projects and modules for MCP. It stays free of the SDK, so tests run it with Node.js alone.
 import { findProject, findProjectByName, moduleTabs } from "./mcpCheck.mjs";
 
+// CR LF, a lone CR and LF each end a line, as in the editor, find_definition and find_usages.
+const LINES = /\r\n|\r|\n/;
+
 export function mainConfiguration(projects) {
   const main = projects.find((p) => p.id === "main" && p.kind === "configuration");
   return main ? { name: main.label, kind: main.kind, id: main.id } : null;
@@ -263,7 +266,7 @@ export async function readModule(api, { projectName, modulePath, startLine, endL
   const { kind, doc } = await moduleDocument(api, projectName, modulePath, "module?tabs=1");
   const { text, revision, support } = doc;
   const source = text
-    .split(/\r?\n/)
+    .split(LINES)
     .slice(startLine - 1, endLine)
     .join("\n");
   return { modulePath, project: kind, revision, source, ...moduleState(doc), ...(!support && { readOnly: true }) };
@@ -298,7 +301,7 @@ export const editMethod = (api, { action, name, source, after, region, ...args }
 export async function moduleStructure(api, { projectName, modulePath }) {
   const { kind, doc: { text } } = await moduleDocument(api, projectName, modulePath);
   const methods = [];
-  text.split(/\r?\n/).forEach((line, i) => {
+  text.split(LINES).forEach((line, i) => {
     const m =
       /^\s*(?:(?:Асинх|Async)\s+)?(Процедура|Функция|Procedure|Function)\s+([\p{L}\p{N}_]+)\s*\(/iu.exec(
         line,

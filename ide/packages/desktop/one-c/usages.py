@@ -14,7 +14,7 @@ import time
 
 from attribute_removal import Target, _FOLD, files
 from metadata import NAME, xml
-from module_methods import ENDINGS, ENDS, TOKEN, line_end, line_start
+from module_methods import EOL, ENDINGS, ENDS, TOKEN, line_breaks, line_end, line_start
 from module_slots import events
 from object_kinds import KINDS, LABELS, object_path, plural
 from projects import prefix
@@ -770,7 +770,7 @@ class Member:
     def string(self, code, token, match):
         # A doubled quote opens or closes a value of the query, so two slashes inside it are no comment.
         lead = code.lead(token, match.start()).replace('""', '"')
-        if commented(lead.split("\n")[-1]):
+        if commented(EOL.split(lead)[-1]):
             return None
         if not self.field:
             if form := self.qualified.search(lead):
@@ -813,7 +813,7 @@ class Member:
                 return None
         elif tags & QUERIES:
             before = text[text.rfind(">", 0, match.start()) + 1:match.start()]
-            if commented(before.split("\n")[-1]):
+            if commented(EOL.split(before)[-1]):
                 return None
             return self.query(before, text[match.end():text.find("<", match.end())])
         elif self.field.classify(rel, text, match) == "По имени":
@@ -1084,7 +1084,7 @@ class Search:
             seen, line, offset = {}, 1, 0
             for match, kind, method, note in found(rel, text, extends):
                 pos = match.start()
-                line += text.count("\n", offset, pos)
+                line += line_breaks(text, offset, pos)
                 offset = pos
                 # A role lists every attribute of the object and a string may be a common word. One row says it all.
                 key = kind if kind in ("права роли", LITERAL, MEMBER, "по имени", QUERY_FIELD) else (line, kind)

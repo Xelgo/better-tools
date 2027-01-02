@@ -22,7 +22,7 @@ from member_clipboard import free_name
 from metadata import existing_name, indexed, validate_name, xml
 from metadata_defaults import EXTERNAL_OWNERS, initial_values
 from metadata_merge import CONFIG, UUID
-from module_methods import TOKEN
+from module_methods import TOKEN, line_breaks
 from object_kinds import object_path
 from project_writes import digest
 from properties import _spans
@@ -53,7 +53,7 @@ def module_calls(files, cfg):
         local, line, offset = set(), 1, 0
         for match in TOKEN.finditer(text):
             word = match[0]
-            line += text.count("\n", offset, match.start())
+            line += line_breaks(text, offset, match.start())
             offset = match.start()
             if word.startswith(("//", "#")):
                 continue
