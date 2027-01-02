@@ -20,9 +20,15 @@ def references(exc, dump, nested=(), *, paths=None):
     if not names:
         return {}
     targets = {name.casefold(): reference(name) for name in names}
+    try:
+        objects = usages.registered(dump)
+    except (OSError, ValueError, IndexError, SyntaxError):
+        objects = None
+    exists = {key: (target[0], target[1].casefold()) in objects if target and objects is not None else None
+              for key, target in targets.items()}
     pattern = usages.word_pattern(targets)
     rows = []
-    total = unread = 0
+    total, unread = 0, int(objects is None)
     try:
         if paths is None:
             paths = (rel for rel, _ in usages.files(dump, nested))
@@ -57,10 +63,13 @@ def references(exc, dump, nested=(), *, paths=None):
                 target = targets[match[0].casefold()]
                 if target:
                     row["target"] = ".".join(target[:2])
+                    row["exists"] = exists[match[0].casefold()]
                 rows.append(row)
     except (OSError, ValueError):
         unread += 1
     result = dict(references=rows, referenceCount=total)
+    if len(set(exists.values())) == 1:
+        result["exists"] = next(iter(exists.values()))
     if unread:
         result["unread"] = unread
     return result

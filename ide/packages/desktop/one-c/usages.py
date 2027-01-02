@@ -499,6 +499,7 @@ class Object:
         kind = KIND_BY_NAME.get(kind.casefold().replace("ё", "е"))
         registered_name = objects.get((kind, name.casefold()))
         self.missing = not registered_name
+        self.defined_in = None
         if self.missing and not (allow_missing and kind and NAME.fullmatch(name)):
             raise ValueError(tr("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects."))
         name = registered_name or name
@@ -526,7 +527,12 @@ class Object:
                                 .replace("е", "[её]"), re.I)
 
     def describe(self):
-        return dict(target=self.fqn, exists=False) if self.missing else dict(target=self.fqn)
+        if self.defined_in:
+            return dict(target=self.fqn, exists=True, definedIn=self.defined_in)
+        if self.missing:
+            return dict(target=self.fqn, exists=False,
+                        message=tr("Объект {name} не найден. Проверьте имя.", {"name": self.fqn}))
+        return dict(target=self.fqn)
 
     def own(self, rel):
         return rel == self.rel or rel.startswith(self.rel[:-4] + "/")
@@ -1209,7 +1215,7 @@ class Search:
                 yield match, kind, ".".join(name for _, name in stack[2:] if name), ""
 
 
-def group(workspace, project_id):
+def group(workspace, project_id, linked=None):
     """Start with the selected project and include only its configuration and linked projects."""
     source = workspace.require(workspace.state["projects"], project_id or "main")
     owner = source["owner"] or source["id"]
@@ -1223,7 +1229,10 @@ def group(workspace, project_id):
             continue
         try:
             dump = workspace.resolve(prefix(project["id"]) + "Configuration.xml")[0]
-            commons.update(name for kind, name in registered(dump) if kind == "CommonModule")
+            other = registered(dump)
+            commons.update(name for kind, name in other if kind == "CommonModule")
+            if linked is not None and other:
+                linked.append((dump, project["label"], other))
             result.append((dump, project["label"], not dump.external))
             if project_id:
                 scopes[dump] = prefix(project["id"])
@@ -1249,13 +1258,21 @@ def requested(body):
 
 def start(workspace, body, key):
     project_id = body.get("projectId")
-    dumps, scopes, unread, objects, commons = group(workspace, project_id)
+    allow_missing = body.get("allowMissing") is True and "member" not in body and "ref" not in body
+    linked = [] if allow_missing else None
+    dumps, scopes, unread, objects, commons = group(workspace, project_id, linked)
     main = dumps[0][0]
     if body.get("fqn") is not None:
         if body.get("method") is not None:
             raise ValueError("Укажите либо fqn объекта, либо modulePath и method.")
-        target = Object(main, body["fqn"], objects, [dump for dump, _, _ in dumps], commons,
-                        allow_missing=body.get("allowMissing") is True and "member" not in body and "ref" not in body)
+        sources = [dump for dump, _, _ in dumps]
+        target = Object(main, body["fqn"], objects, sources, commons, allow_missing=allow_missing)
+        if target.missing:
+            for dump, label, other in linked:
+                if (target.kind, target.key) in other:
+                    target = Object(dump, body["fqn"], other, sources, commons)
+                    target.defined_in = label
+                    break
         if "member" in body:
             target = Member(main, target, body)
     else:

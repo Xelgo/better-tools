@@ -1307,6 +1307,27 @@ class Handler(WebFileHandler):
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
                 return
+            if self.path == '/api/validate' and body.get("action") == "status":
+                self.reply(self.server.validations.status(body))
+                return
+            if self.path == '/api/validate' and body.get("checkModules") is True:
+                job = self.server.validations.start(workspace, body)
+                watch = body.get("action") == "start"
+                try:
+                    if watch:
+                        # Send the ticket now. The open socket belongs to this MCP adapter.
+                        self.start_stream()
+                        self.wfile.write((json.dumps(job.status()) + "\n").encode())
+                    while not job.done.wait(0.2):
+                        if self.gone():
+                            job.control.stop()
+                            return
+                    if not watch:
+                        self.reply(job.status())
+                except OSError:
+                    job.control.stop()
+                    raise
+                return
             if self.path == '/api/validate-stop':
                 self.reply(self.server.validations.stop(body["validationId"]))
                 return

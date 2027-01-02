@@ -905,7 +905,8 @@ class Platform:
             except reader_processes.OperationStopped:
                 self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
                 return
-            if (isinstance(exc, PlatformFailure) and message == str(exc) and "loadReferences" not in details
+            if (isinstance(exc, PlatformFailure) and message == str(exc)
+                    and details.get("loadReferences", {}).get("exists") is not False
                     and {"-partial", "--partial"} & set(flags)):
                 message += tr("\nЕсли ошибка повторится, выберите \"Полное обновление из проекта\".")
             if activity.merged_projects:

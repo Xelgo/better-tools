@@ -1220,11 +1220,13 @@ MCP `check_object` проверяет сохранённые модули объ
 
 MCP `validate_configuration` загружает только основную конфигурацию во временную файловую базу,
 применяет её, выгружает и сверяет имена и UUID. По умолчанию модули не компилируются (`moduleCheck: "notRun"`).
-При `checkModules: true` Конфигуратор той же версии проверяет модули в этой базе в режимах команды IDE.
-При ошибках MCP возвращает `isError: true`, общее число ошибок и первые 20 с модулем, строкой и текстом.
-Если проверку провести не удалось, ответ сохраняет результат загрузки и поясняет причину `notRun`.
-При неизвестном имени типа в ошибке загрузки MCP показывает число ссылок в XML проекта и первые 20 мест.
-Для отсутствующего объекта известного вида `find_usages` ищет ссылки по имени и сообщает `exists: false`.
+При `checkModules: true` после сверки XML редактор освобождает блокировку проекта. Конфигуратор той же версии проверяет модули во временной базе в режимах команды IDE.
+При `running` клиент запрашивает `get_configuration_validation` с теми же `projectName` и `operationId`. Оба запроса ждут до `waitSeconds` секунд (0–20, по умолчанию 5). При разрыве подключения MCP проверка останавливается.
+Статус `passed` возможен только при коде 0, если журнал пуст или содержит только известные сообщения об успехе. При незнакомом выводе с кодом 0 MCP возвращает `unproven` и текст сообщения.
+При ненулевом коде или ошибках с указанием места MCP возвращает `failed` и `isError: true`. Если места известны, в ответе есть число разных ошибок и первые 20 с модулем, строкой и текстом. Иначе в `failure.message` остаются код и текст платформы.
+Если проверку пропустили или прервали, ответ сохраняет результат загрузки и поясняет причину `notRun`.
+При неизвестном имени типа в ошибке загрузки MCP показывает число ссылок в XML проекта, первые 20 мест и наличие объекта в `Configuration.xml`.
+Для объекта из связанного проекта `find_usages` указывает проект в `definedIn`. Для отсутствующего объекта известного вида поиск идёт по имени с отметкой `exists: false`.
 
 Problems is a searchable disclosure tree with filtered counts, position and rule code. Group by workspace project, metadata object and module. The default view also groups by criticality inside each project, in descending order. A toolbar switch hides this intermediate level. Nested form and command modules belong to the top-level object. The footer and Monaco continue showing unfiltered LSP severities.
 
