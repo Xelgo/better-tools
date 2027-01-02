@@ -378,7 +378,7 @@ class SourceGuard:
                         self.publish(key, nested, from_cache=True)
                     continue
                 item.reusable = False
-                previous = item.hashes
+                previous, observed = item.hashes, item.native
                 hashes = project_hashes(item.project, self.folder, activity, threads=self.threads, background=item)
                 activity.control.commit()
                 item.hashes = hashes
@@ -387,6 +387,9 @@ class SourceGuard:
                     changed = previous.keys() ^ item.hashes.keys()
                     changed.update(p for p, value in previous.items() if item.hashes.get(p) != value)
                     self.publish(key, changed, from_cache=True)
+                elif previous is None and not observed and self.workspace:
+                    # Nobody watched before these hashes, so a change made meanwhile has no other trace.
+                    sources_changed(self.workspace, self.workspace.dumps.get(key), None)
             except (OSError, ValueError, RuntimeError, OperationStopped) as error:
                 item.hashes = None
                 item.reusable = False

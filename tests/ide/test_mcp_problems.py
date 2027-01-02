@@ -15,6 +15,7 @@ from projects import prefix
 from bsl_corpus import Corpus
 from bsl_problems import Report, Snapshot, inventory, pack
 from bsl_documents import Documents
+from sync_hashes import project_hashes
 
 TOOL = "get_project_problems"
 MAIN = "Учёт"
@@ -449,6 +450,26 @@ class Problems(McpArea):
             watcher.publish("main", {rel})
             self.assertEqual(self.ask("check_module", MAIN, modulePath=COMMON, waitSeconds=0)["state"], "checked")
             reload.assert_called_once()
+
+    def test_first_hashes_without_watcher_mark_metadata(self):
+        self.start()
+        failed, marked = Event(), Event()
+
+        def hashes(*args, **kwargs):
+            if not failed.is_set():
+                failed.set()
+                raise OSError("busy")
+            return project_hashes(*args, **kwargs)
+
+        with patch("source_guard.SourceGuard.observe"), patch("projects.BaseStatus"), \
+                patch("source_guard.project_hashes", hashes), \
+                patch.object(self.server.problems, "metadata_changed", side_effect=lambda paths: marked.set()) as changed:
+            self.ws.start_guard()
+            self.ws.sources.enqueue("main", None)
+            self.assertTrue(failed.wait(10))
+            self.ws.sources.enqueue("main", None)
+            self.assertTrue(marked.wait(10))
+            changed.assert_called_with([])
 
     def test_overflow_before_hashes_and_during_reload(self):
         self.settings()
