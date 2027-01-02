@@ -4,7 +4,7 @@ import { editSource } from "./mcpModules.mjs";
 export const writeOptions = {
   revision: z.string().min(1).describe("Версия из read_module_source. При конфликте перечитайте модуль и сверьте tabs."),
   check: z.boolean().optional().describe(
-    "После записи вернуть saved=true и check. В diagnostics до 100 ошибок модуля и остальные замечания на изменённых строках (changed=true). Для повторов lines содержит пары [строка, колонка]. В total число замечаний, в shown — сколько показано, в hiddenBySeverity — сколько скрыто. Полный список даёт check_module. Если check.state отличается от checked, см. check.message. Повторяйте только проверку.",
+    "После записи вернуть saved=true и check. В diagnostics до 100 замечаний и около 20 000 знаков. Видны новые замечания (new=true) и ошибки всего модуля. При baseline=false сравнения нет, видны также предупреждения, сообщения info о возможных ошибках компиляции и замечания на изменённых строках. Метка changed=true означает пересечение с правкой. Для повторов lines содержит пары [строка, колонка]. В total число замечаний, в shown — сколько показано, в hiddenBySeverity — сколько скрыто. Полный список даёт check_module. Если check.state отличается от checked, см. check.message. Повторяйте только проверку.",
   ),
 };
 

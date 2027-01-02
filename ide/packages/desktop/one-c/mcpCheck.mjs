@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { reportWarning } from "./mcpReportDcs.mjs";
 
 const SEVERITIES = ["error", "warning", "info", "hint"];
+const FULL_LIST = "Полный список даёт check_module без фильтров. Читайте до nextOffset=null.";
 const MESSAGES = {
   disabled: "BSL Analyzer отключён. Модуль не проверен.",
   missing: "BSL Analyzer не найден. Установите анализатор и перезапустите рабочую область.",
@@ -67,9 +68,10 @@ export async function checkModule(api, args) {
   return checkFile(api, owner.prefix + args.modulePath, owner.kind, args);
 }
 
-// Include replacements past the first 20, but never widen a retry across unchanged lines.
-function retryFilter(ranges, extra) {
+// The bitmap includes replacements beyond the first 20. Merge once, even for thousands of edits.
+function changedRange(ranges, bitmap) {
   const spans = ranges.filter(r => r.startLine <= r.endLine).map(r => [r.startLine, r.endLine]);
+  const extra = Buffer.from(bitmap ?? "", "base64");
   let start;
   for (let line = 1; line <= extra.length * 8; line++) {
     if (extra[line >> 3] & (1 << (line % 8))) start ??= line;
@@ -84,27 +86,31 @@ function retryFilter(ranges, extra) {
     if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
     else merged.push([a, b]);
   }
-  if (!merged.length) return { severity: "error" };
-  if (merged.length === 1) return { startLine: merged[0][0], endLine: merged[0][1] };
-  return { ranges: merged };
+  return (first, last) => {
+    let low = 0, high = merged.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (merged[mid][1] < first) low = mid + 1;
+      else high = mid;
+    }
+    return low < merged.length && merged[low][0] <= last;
+  };
 }
 
 // Keep the resolved project path. A later write can still supersede this revision during analysis.
-export async function checkSaved(api, path, result, action, changedLines, projectName) {
+export async function checkSaved(api, path, result, action, changedLines, projectName, before) {
   const { modulePath, project, revision, edits } = result;
   const saved = { ...result, saved: true };
   const deadline = Date.now() + 20000;
   const signal = AbortSignal.timeout(20000);
   const request = (route, file, body) => api(route, file, body, signal);
-  let check, ranges, extra;
+  let check;
   try {
-    ranges = edits?.flatMap((edit) => edit.ranges) ?? [];
+    const ranges = edits?.flatMap((edit) => edit.ranges) ?? [];
     if (action === "add" || action === "replace") ranges.push(result);
-    extra = Buffer.from(changedLines ?? "", "base64");
-    const changed = (line) => (extra[Math.floor(line / 8)] & (1 << (line % 8))) ||
-      ranges.some(({ startLine, endLine }) => startLine <= line && line <= endLine);
+    const changesKnown = !!(action || edits || changedLines !== undefined);
     check = await checkFile(request, path, project, { modulePath, waitSeconds: 15 },
-      { revision, deadline, changed });
+      { revision, deadline, before, changesKnown, changed: changedRange(ranges, changedLines) });
     if (check.state === "checked" && check.revision !== revision)
       return { ...saved, check: { state: "stale", message: MESSAGES.stale } };
   } catch (error) {
@@ -112,12 +118,13 @@ export async function checkSaved(api, path, result, action, changedLines, projec
     check = { state: signal.aborted ? "timeout" : "failed", message };
   }
   if (["starting", "busy", "timeout"].includes(check.state)) {
-    const args = { projectName, modulePath, ...retryFilter(ranges, extra) };
+    const args = { projectName, modulePath, important: true };
     const reason = check.reason ? check.reason + "." : {
       starting: "BSL Analyzer запускается.",
       busy: "Анализатор занят этим модулем.",
       timeout: "Проверка заняла больше 20 секунд.",
     }[check.state];
+    check.baseline = false;
     check.message = `${reason} Повторите только проверку check_module(${JSON.stringify(args)}).`;
   }
   return { ...saved, check };
@@ -145,36 +152,83 @@ function byPosition(a, b) {
   return a.line - b.line || a.column - b.column;
 }
 
-function writeReport(rows, changed, limit) {
-  // An error elsewhere can come from this write. Only errors have a cap.
-  const errors = [], remarks = [];
-  for (const row of rows) {
-    if (changed(row.line)) row.changed = true;
-    if (row.severity === "error") errors.push(row);
-    else if (row.changed) remarks.push(row);
+// Some compiler problems are reported as info. Keep the analyzer's level in the answer.
+const COMPILE = new Set([
+  "ParseError", "SemicolonPresence", "InvalidCharacterInFile", "DuplicateMethodDeclaration",
+  "UnresolvedName", "UnresolvedBareCall", "UnresolvedMethodCall", "MissingCommonModuleMethod",
+  "MismatchedArgCount", "MissedRequiredParameter", "UnknownTypeInNew", "MisplacedLoopControl",
+  "ProcedureReturnsValue", "ReservedWordAsMethodName", "SeveralCompilerDirectives", "UnknownPreprocessorSymbol",
+  "GlobalContextMethodConflict", "BuiltinMethodConflict", "AwaitOutsideAsync", "FormDataObjectMethod",
+]);
+
+function important(row) {
+  return row.severity === "error" || row.severity === "warning" ||
+    (row.severity === "info" && COMPILE.has(row.code));
+}
+
+function priority(row) {
+  if (row.new && row.severity === "error") return 0;
+  if (row.new) return COMPILE.has(row.code) ? 1 : 2;
+  if (row.severity === "error") return 3;
+  if (COMPILE.has(row.code)) return 4;
+  return row.changed ? 5 : 6;
+}
+
+function byPriority(a, b) {
+  return priority(a) - priority(b) || Number(!!b.changed) - Number(!!a.changed) || byPosition(a, b);
+}
+
+// Count occurrences, but measure the serialized groups.
+function bounded(rows, format) {
+  const page = rows.slice(0, 100);
+  if (JSON.stringify(format(page)).length <= 19000) return page;
+  let low = 0, high = page.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (JSON.stringify(format(rows.slice(0, mid))).length <= 19000) low = mid;
+    else high = mid - 1;
   }
-  errors.sort((a, b) => (b.changed ?? 0) - (a.changed ?? 0) || byPosition(a, b));
-  const selected = errors.slice(0, limit).concat(remarks.sort(byPosition));
+  if (low) return page.slice(0, low);
+  // Even one oversized message must advance the page. The ordinary check still has the full text.
+  const first = page[0];
+  return [{ ...first, code: first.code.slice(0, 256), message: first.message.slice(0, 2000), truncated: true }];
+}
+
+function writeReport(rows, baseline, changesKnown) {
+  const candidates = rows.filter(row => row.new || row.severity === "error" ||
+    (!baseline && (important(row) || row.changed || !changesKnown)));
+  const selected = bounded(candidates.sort(byPriority), grouped);
   const hidden = rows.length - selected.length;
+  const hiddenNew = candidates.slice(selected.length).filter(row => row.new).length;
   return {
+    baseline, ...(!changesKnown && { changesKnown }), ...(hiddenNew && { hiddenNew }),
     total: rows.length, shown: selected.length, hidden, hiddenBySeverity: counts(rows, selected),
     diagnostics: grouped(selected),
-    ...(hidden && { hint: "Полный список даёт check_module. Для всех ошибок укажите severity=error." }),
+    ...((hidden || selected[0]?.truncated) && { hint: FULL_LIST }),
   };
 }
 
-function readReport(rows, { includeAll = true, offset = 0, limit = 100, ranges, severity, method, ...args }, bounds) {
-  if (method && !bounds) throw Error("Не удалось определить границы метода. Обновите Better Tools.");
-  const { startLine, endLine } = bounds ?? args;
+function readReport(rows, args, { methodRange, lineCount }) {
+  const { includeAll = true, offset = 0, limit = 100, ranges, severity, method } = args;
+  if (method && !methodRange) throw Error("Не удалось определить границы метода. Обновите Better Tools.");
+  const { startLine, endLine } = methodRange ?? args;
+  if (startLine > lineCount || endLine > lineCount || ranges?.some(([, end]) => end > lineCount))
+    throw Error(`Диапазон выходит за конец модуля. Строк в модуле — ${lineCount}.`);
   const selected = rows.filter(row =>
+    (!args.important || important(row)) &&
     (includeAll || ["error", "warning"].includes(row.severity)) && (!severity || row.severity === severity) &&
-    (!startLine || row.line >= startLine) && (!endLine || row.line <= endLine) &&
-    (!ranges || ranges.some(([a, b]) => a <= row.line && row.line <= b)));
-  const end = offset + limit;
+    (!startLine || row.endLine >= startLine) && (!endLine || row.line <= endLine) &&
+    (!ranges || ranges.some(([a, b]) => a <= row.endLine && row.line <= b)));
+  for (const row of selected) delete row.endLine;
+  selected.sort(args.important ? byPriority : byPosition);
+  let diagnostics = selected.slice(offset, offset + limit);
+  if (args.important) diagnostics = bounded(diagnostics, page => page);
+  const end = offset + diagnostics.length;
   return {
     total: selected.length, hidden: rows.length - selected.length,
-    ...((startLine || endLine || severity || ranges) && { hiddenBySeverity: counts(rows, selected) }),
-    diagnostics: selected.sort(byPosition).slice(offset, end),
+    ...((startLine || endLine || severity || ranges || args.important) && { hiddenBySeverity: counts(rows, selected) }),
+    ...(diagnostics[0]?.truncated && { hint: FULL_LIST }),
+    diagnostics,
     nextOffset: end < selected.length ? end : null,
   };
 }
@@ -187,7 +241,11 @@ async function checkFile(api, path, project, args, write) {
     await delay(Math.min(250, Math.max(0, deadline - Date.now())));
     status = await api("bsl", path, { action: "status" });
   }
+  // Leave room for the envelope under the Reader's 32 MiB request limit.
+  const before = write?.before;
+  const compare = before && Buffer.byteLength(JSON.stringify(before)) < 32 * 1024 * 1024 - 16384;
   const reply = await api("bsl", path, { action: "checkFile", saved: true,
+    ...(compare && { before }),
     ...(method && { method }),
     ...(write && { revision: write.revision, checkDeadline: write.deadline }) });
   const tabs = moduleTabs(reply.tabs);
@@ -201,13 +259,18 @@ async function checkFile(api, path, project, args, write) {
     if (state === "cancelled") return { ...file, state, message: reply.reason };
     return { ...file, state, message: reply.disabled ? MESSAGES.disabled : (reply.skipped && reply.reason) || MESSAGES[state] || MESSAGES.failed };
   }
-  const rows = reply.items.map(({ range, severity, code, message }) => ({
-    line: range.start.line + 1,
-    column: range.start.character + 1,
-    severity: SEVERITIES[severity - 1] ?? "error",
-    code: String(code ?? ""),
-    message,
-  }));
+  const baseline = reply.baseline === true;
+  const rows = reply.items.map(({ range, severity, code, message, new: added }) => {
+    const line = range.start.line + 1, endLine = (range.end ?? range.start).line + 1;
+    const row = { line, column: range.start.character + 1, severity: SEVERITIES[severity - 1] ?? "error",
+      code: String(code ?? ""), message };
+    if (!write) row.endLine = endLine;
+    else {
+      if (baseline && added) row.new = true;
+      if (write.changed(line, endLine)) row.changed = true;
+    }
+    return row;
+  });
   return {
     ...file,
     state: "checked",
@@ -219,6 +282,6 @@ async function checkFile(api, path, project, args, write) {
     }),
     platform: reply.platform,
     revision: reply.revision,
-    ...(write ? writeReport(rows, write.changed, 100) : readReport(rows, args, reply.methodRange)),
+    ...(write ? writeReport(rows, baseline, write.changesKnown) : readReport(rows, args, reply)),
   };
 }

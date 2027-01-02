@@ -44,6 +44,7 @@ class McpFormKinds(McpArea):
                     list(map(tree, item["children"])), list(map(tree, item["bar"])))
 
         self.assertEqual(tree(brief), tree(full))
+        self.assertEqual(brief["attributes"], [full["mainAttribute"]])
         for key in ("revision", "moduleRevision", "mainAttribute", "commands", "buttons"):
             self.assertEqual(brief[key], full[key])
         for key in ("dataPaths", "eventTypes", "events", "eventTargets", "formFieldKinds"):
@@ -55,6 +56,22 @@ class McpFormKinds(McpArea):
         self.assertLess(small * 4, large)
         error = self.ask(SNAPSHOT, self.root.name, formPath=self.form, brief=True, listReference="Список.Ref")
         self.assertIn("listReference", error["error"])
+
+    def test_brief_title_and_unbound_attribute(self):
+        self.fixture('<LabelDecoration name="Caption" id="1"><Title><v8:item><v8:lang>ru</v8:lang>'
+                     '<v8:content>Сумма заказа</v8:content></v8:item></Title></LabelDecoration>')
+        source = self.root / self.data["path"] / "Ext/Form.xml"
+        extra = b'<Attribute name="Hidden" id="2"><Type><v8:Type>xs:string</v8:Type></Type></Attribute>'
+        source.write_bytes(source.read_bytes().replace(b"</Attributes>", extra + b"</Attributes>"))
+        self.attach("configuration", self.root)
+        brief = self.request(SNAPSHOT, brief=True)
+        self.assertEqual(brief["children"][0]["title"], "Сумма заказа")
+        self.assertNotIn("title", brief)
+        self.assertIn(dict(name="Hidden", types=["xs:string"]), brief["attributes"])
+        self.assertEqual(brief["commands"], [dict(name=self.data["command"], handler="")])
+        for tool in ("bind_form_event", ADD):
+            guide, = self.call(("get_tool_guide", dict(toolName=tool)))
+            self.assertIn("без brief=true", guide["description"])
 
     def test_form_kind_and_path(self):
         self.attach("configuration", self.root)
@@ -199,6 +216,12 @@ class McpFormKinds(McpArea):
         self.assertTrue(self.ask("borrow_metadata", extension.name, fqn=self.form)["created"])
         form = dict(project=extension.name, formPath=self.form)
         state = self.ask(SNAPSHOT, **form)
+        brief = self.ask(SNAPSHOT, **form, brief=True)
+        for key in ("stamp", "revision", "moduleRevision", "commands", "buttons"):
+            self.assertEqual(brief[key], state[key])
+        self.assertEqual(brief["children"][0]["origin"], "borrowed")
+        self.assertEqual([a["name"] for a in brief["attributes"]], [self.data["main"]])
+        self.assertTrue(brief["attributes"][0].get("types") or brief["attributes"][0].get("dataType"))
         inherited = dict(form, refs=[state["children"][0]["ref"]], revision=state["revision"])
         details = self.ask(PROPS, **inherited)
         self.assertEqual(details["elements"][0]["origin"], "borrowed")

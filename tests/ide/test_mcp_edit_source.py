@@ -25,6 +25,181 @@ def configuration(root, purpose=""):
     write(root, "CommonModules/Общий.xml", descriptor("CommonModule", "Общий"))
 
 
+def remark(line, code, severity=2, end=None, message="Пример"):
+    return dict(code=code, message=message, severity=severity, range=dict(
+        start=dict(line=line - 1, character=0), end=dict(line=(end or line) - 1, character=1)))
+
+
+class CheckAfterWrite(McpArea):
+    def setUp(self):
+        super().setUp()
+        root = self.folder / "Учёт"
+        configuration(root)
+        self.file = root / COMMON
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        self.attach("configuration", root)
+        self.address = dict(projectName=root.name, modulePath=COMMON)
+        self.server = self.ws.language(self.ws.resolve(COMMON)[0])
+        self.server.state, self.server.diagnostics = "ready", True
+        self.uri = self.file.as_uri()
+        self.enterContext(patch.object(self.server, "_send"))
+        self.diagnose = self.enterContext(patch.object(self.server, "_diagnose"))
+
+    def save(self, tool, **args):
+        revision = self.ask("read_module_source", self.address["projectName"], modulePath=COMMON)["revision"]
+        reply, = self.call((tool, dict(self.address, revision=revision, check=True, **args)))
+        self.assertTrue(reply["saved"])
+        self.assertEqual(reply["revision"], reply["check"]["revision"])
+        self.assertNotIn("before", reply)
+        return reply["check"]
+
+    def test_deleted_method_declaration_and_semicolon(self):
+        caller = method("Вызов", "\tРасчёт();\n")
+        for tool, old, args, code, line, severity in [
+            (METHOD, method("Расчёт") + caller, dict(action="delete", name="Расчёт"), "UnresolvedBareCall", 2, 2),
+            (EDIT, "Перем А;\n" + method("Вызов", "\tБ = А;\n"),
+             dict(edits=[dict(startLine=1, endLine=1, newText="")]), "UnresolvedName", 2, 2),
+            (WHOLE, "А = 1\n;\nБ = 2;", dict(source="А = 1\nБ = 2;"), "SemicolonPresence", 1, 3),
+        ]:
+            with self.subTest(code=code):
+                self.file.write_bytes(old.encode("utf-8-sig"))
+                self.diagnose.reset_mock()
+                self.diagnose.side_effect = [dict(items=[remark(line, code, severity)]), dict(items=[])]
+                result = self.save(tool, **args)
+                self.assertTrue(result["baseline"])
+                row, = result["diagnostics"]
+                self.assertEqual((row["code"], row["line"], row["new"]), (code, line, True))
+                self.assertNotIn("changed", row)
+                self.assertEqual([c.args[2] for c in self.diagnose.call_args_list],
+                                 [self.file.read_text("utf-8-sig"), old])
+                self.assertNotIn(self.uri, self.server.versions)
+
+    def test_shift_duplicates_cache_and_draft(self):
+        self.file.write_bytes(b"a\nb\nc")
+        self.server.versions[self.uri] = (1, "// draft")
+        self.diagnose.side_effect = [
+            dict(items=[remark(2, "Unused"), remark(4, "Unused"), remark(4, "Unused")]),
+            dict(items=[remark(3, "Unused")]),
+            dict(items=[remark(3, "Unused"), remark(5, "Unused"), remark(5, "Unused")]),
+        ]
+        result = self.save(WHOLE, source="first\na\nb\nc")
+        group, = result["diagnostics"]
+        self.assertEqual((group["new"], group["lines"], result["hidden"]), (True, [[2, 1], [4, 1]], 1))
+        self.assertEqual(self.server.versions[self.uri][1], "// draft")
+        result = self.save(EDIT, edits=[dict(startLine=1, endLine=0, newText="// extra")])
+        self.assertEqual((result["baseline"], result["shown"], result["hidden"]), (True, 0, 3))
+        self.assertEqual(self.diagnose.call_count, 3)
+        self.assertEqual(self.server.versions[self.uri][1], "// draft")
+
+    def test_deleted_occurrence_does_not_mask_another(self):
+        self.file.write_bytes(b"a\nb")
+        self.diagnose.side_effect = [
+            dict(items=[remark(1, "Same"), remark(1, "Other"), remark(1, "Level", 3)]),
+            dict(items=[remark(1, "Same"), remark(2, "Before"), remark(2, "Level", 2)]),
+        ]
+        result = self.save(WHOLE, source="b\nc")
+        self.assertEqual([d["code"] for d in result["diagnostics"]], ["Same", "Other", "Level"])
+        self.assertTrue(all(d["new"] and "changed" not in d for d in result["diagnostics"]))
+
+    def test_no_base_and_range_intersection(self):
+        self.server.versions[self.uri] = (1, "// draft")
+        items = [remark(1, "UnresolvedName"), remark(2, "SemicolonPresence", 3), remark(2, "Other", 3),
+                 remark(2, "Spans", 4, end=5), remark(1, "OldHint", 4)]
+        self.diagnose.side_effect = [dict(items=items), dict(items=items), TimeoutError(), dict(items=items)]
+        created = self.save(WHOLE, source="a\nb\nc\nd\ne")
+        self.assertEqual((created["baseline"], created["shown"]), (False, 5))
+        # A different revision on disk invalidates the cached report.
+        self.file.write_bytes(b"a\nb\nc\nx\ne")
+        result = self.save(EDIT, edits=[dict(oldText="e", newText="f")])
+        self.assertFalse(result["baseline"])
+        self.assertEqual({d["code"]: d.get("changed") for d in result["diagnostics"]},
+                         {"UnresolvedName": None, "SemicolonPresence": None, "Spans": True})
+        self.assertFalse(any("new" in d for d in result["diagnostics"]))
+        self.assertEqual(result["hiddenBySeverity"], dict(error=0, warning=0, info=1, hint=1))
+        self.assertEqual(self.server.versions[self.uri][1], "// draft")
+        page, = self.call(("check_module", dict(self.address, ranges=[[5, 5]])))
+        self.assertEqual([d["code"] for d in page["diagnostics"]], ["Spans"])
+
+    def test_character_limit(self):
+        self.file.write_bytes(b"old")
+        items = [remark(i, "Large", 3, message=str(i) + '"' * 500) for i in range(1, 4001)]
+        self.diagnose.side_effect = [dict(items=items), dict(items=[])]
+        result = self.save(WHOLE, source="new\n" * 4000)
+        self.assertLess(len(json.dumps(result, ensure_ascii=False)), 20000)
+        self.assertGreater(result["shown"], 0)
+        self.assertLess(result["shown"], 20)
+        self.assertEqual(result["total"], 4000)
+        self.assertEqual(result["hiddenNew"], 4000 - result["shown"])
+        self.assertEqual(result["hiddenBySeverity"]["info"], result["hiddenNew"])
+        self.assertIn("check_module", result["hint"])
+
+    def test_previous_text_is_private_and_cancelled_within_deadline(self):
+        self.file.write_bytes(b"old")
+        self.server.pull = True
+        self.server.versions[self.uri] = (1, "// draft")
+        clocks = []
+
+        def report(uri, rel, text, check):
+            clocks.append(check.deadline)
+            if text == "old":
+                # Even another document cannot start a check against the temporary buffer.
+                with self.server._buffers(wait=False) as available:
+                    self.assertFalse(available)
+                return self.server._request("textDocument/diagnostic", {}, check=check)
+            return dict(items=[remark(1, "SemicolonPresence", 3)])
+
+        self.diagnose.side_effect = report
+        with patch("bsl_documents.time") as clock, patch("bsl_documents.wait") as waiting:
+            clock.time.side_effect = time.time
+            clock.monotonic.return_value = 0
+
+            def expire(*args, **kwargs):
+                clock.monotonic.return_value = clocks[-1]
+
+            waiting.side_effect = expire
+            result = self.save(WHOLE, source="new")
+            waiting.assert_called_once()
+        self.assertLess(clocks[1], clocks[0])
+        self.assertLessEqual(clocks[0], 20)
+        self.assertEqual([c.kwargs["method"] for c in self.server._send.call_args_list],
+                         ["textDocument/didChange", "textDocument/didChange", "textDocument/diagnostic",
+                          "$/cancelRequest", "textDocument/didChange", "textDocument/didChange"])
+        self.assertFalse(result["baseline"])
+        self.assertEqual(result["diagnostics"][0]["code"], "SemicolonPresence")
+        self.assertEqual(self.server.versions[self.uri][1], "// draft")
+        self.assertFalse(self.server.pending)
+
+    def test_retry_limit_and_older_reader(self):
+        self.file.write_bytes(b"x")
+        items = [remark(1, "Info", 3), remark(1, "Warning"), remark(1, "SemicolonPresence", 3)]
+        with patch.object(app, "module_update", return_value=(b"y", {})), \
+                patch.object(self.server, "assist", side_effect=[dict(state="ready"), dict(
+                    items=items, revision=sha256(b"y").hexdigest())]):
+            result = self.save(WHOLE, source="y")
+        self.assertFalse(result["changesKnown"])
+        self.assertFalse(result["baseline"])
+        self.assertEqual(result["shown"], 3)
+        self.assertEqual(result["diagnostics"][0]["code"], "SemicolonPresence")
+        self.assertFalse(any("changed" in d or "new" in d for d in result["diagnostics"]))
+        self.diagnose.return_value = dict(items=[remark(1, "ParseError", 1, message="x" * 21000)] + items)
+        options = dict(self.address, important=True)
+        page, tail = self.call(("check_module", options), ("check_module", dict(options, offset=1)))
+        self.assertLess(len(json.dumps(page)), 20000)
+        self.assertTrue(page["diagnostics"][0]["truncated"])
+        self.assertEqual(page["nextOffset"], 1)
+        self.assertEqual([d["code"] for d in tail["diagnostics"]], ["SemicolonPresence", "Warning"])
+        self.assertIsNone(tail["nextOffset"])
+
+    def test_large_middle_does_not_use_quadratic_matcher(self):
+        from module_edits import changed_lines
+        from base64 import b64decode
+        lines = [str(i) for i in range(20000)]
+        edited = [line if i % 2 else "x" for i, line in enumerate(lines)]
+        with patch("module_edits.SequenceMatcher", side_effect=AssertionError):
+            bits = b64decode(changed_lines("\n".join(lines).encode(), "\n".join(edited + ["end"])))
+        self.assertEqual(sum(b.bit_count() for b in bits), 20001)
+
+
 @unittest.skipUnless(all(any((p / "node_modules" / package / "package.json").is_file() for p in (APP, *APP.parents))
                          for package in ("@modelcontextprotocol/server", "zod")), "Requires the MCP SDK")
 class EditModuleSource(McpArea):
@@ -275,7 +450,9 @@ class EditModuleSource(McpArea):
         ordinary = self.mcp.call("check_module", **self.address)
         self.assertIsNone(ordinary.pop("nextOffset"))
         ordinary["diagnostics"][0]["changed"] = True
-        self.assertEqual(whole["check"], dict(ordinary, shown=1, hiddenBySeverity=dict(error=0, warning=0, info=0, hint=0)))
+        ordinary["diagnostics"][0]["new"] = True
+        self.assertEqual(whole["check"], dict(ordinary, baseline=True, shown=1,
+                                              hiddenBySeverity=dict(error=0, warning=0, info=0, hint=0)))
         self.assertEqual(whole["check"]["diagnostics"][0]["code"], "AwaitOutsideAsync")
         replaced = self.mcp.call(METHOD, **self.address, revision=whole["revision"], check=True,
                                  name="Расчёт", action="replace", source=method("Расчёт", "\tБ(); // ВНИМАНИЕ\n"))
@@ -285,19 +462,21 @@ class EditModuleSource(McpArea):
         self.assertTrue(result["saved"])
         check = result["check"]
         self.assertEqual(check["revision"], result["revision"])
-        self.assertEqual([(d["code"], d["line"], d.get("changed")) for d in check["diagnostics"]],
-                         [("AwaitOutsideAsync", 2, True)])
-        self.assertEqual((check["total"], check["shown"], check["hidden"]), (2, 1, 1))
-        self.assertEqual(check["hiddenBySeverity"], dict(error=0, warning=1, info=0, hint=0))
+        # The fake analyzer uses the entire text as its message, so the shifted warning changed too.
+        self.assertEqual([(d["code"], d["line"], d.get("changed"), d["new"]) for d in check["diagnostics"]],
+                         [("AwaitOutsideAsync", 2, True, True), ("ВНИМАНИЕ", 3, None, True)])
+        self.assertEqual((check["total"], check["shown"], check["hidden"]), (2, 2, 0))
+        self.assertEqual(check["hiddenBySeverity"], dict(error=0, warning=0, info=0, hint=0))
         ordinary = self.mcp.call("check_module", **self.address)
         self.assertEqual([(d["code"], d["line"], d.get("changed")) for d in ordinary["diagnostics"]],
                          [("AwaitOutsideAsync", 2, None), ("ВНИМАНИЕ", 3, None)])
         page = self.mcp.call(WHOLE, **self.address, revision=result["revision"], check=True,
                              source="// СОВЕТ\n" * 101)["check"]
-        self.assertEqual((len(page["diagnostics"]), page["total"], page["shown"]), (1, 101, 101))
+        self.assertEqual((len(page["diagnostics"]), page["total"], page["shown"]), (1, 101, 100))
+        self.assertEqual((page["hiddenNew"], page["hiddenBySeverity"]["hint"]), (1, 1))
         row, = page["diagnostics"]
         self.assertEqual((row["code"], row["severity"], row["changed"]), ("СОВЕТ", "hint", True))
-        self.assertEqual(row["lines"], [[line, 4] for line in range(1, 102)])
+        self.assertEqual(row["lines"], [[line, 4] for line in range(1, 101)])
         ordinary = self.mcp.call("check_module", **self.address)
         self.assertEqual((ordinary["nextOffset"], ordinary["total"], len(ordinary["diagnostics"])), (100, 101, 100))
         self.assertEqual([(d["line"], d["column"]) for d in ordinary["diagnostics"]], [(i, 4) for i in range(1, 101)])
@@ -312,7 +491,7 @@ class EditModuleSource(McpArea):
         def respond(body):
             if body["action"] == "status":
                 return dict(state="ready")
-            return dict(items=items, revision=sha256(self.file.read_bytes()).hexdigest())
+            return dict(items=items, baseline=True, revision=sha256(self.file.read_bytes()).hexdigest())
 
         def size(answer):
             return len(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
@@ -326,19 +505,19 @@ class EditModuleSource(McpArea):
             ordinary = self.mcp.call("check_module", **self.address)
             self.assertGreater(size(ordinary), 14000)
             self.assertLess(size(reply), 800)
-            items.append(dict(items[1], severity=1, code="FarError", message="Ошибка"))
+            items.append(dict(items[1], severity=1, code="FarError", message="Ошибка", new=True))
             reply = self.change(dict(oldText="edited", newText="edit"), check=True)
             self.assertLess(size(reply), 850)
             error, = reply["check"]["diagnostics"]
             self.assertEqual((error["code"], error["line"], error.get("changed")), ("FarError", 2, None))
             items.extend(dict(items[i], severity=1) for i in range(105))
-            items.append(dict(items[0], range=dict(start=dict(line=900, character=0)), severity=3))
+            items.append(dict(items[0], range=dict(start=dict(line=900, character=0)), severity=3, new=True))
             check = self.change(dict(oldText="edit", newText=""), check=True)["check"]
-            self.assertEqual((check["total"], check["shown"], check["hidden"]), (1007, 101, 906))
-            self.assertEqual(check["hiddenBySeverity"], dict(error=6, warning=900, info=0, hint=0))
-            self.assertEqual(check["diagnostics"][-1]["severity"], "info")
-            self.assertTrue(check["diagnostics"][-1]["changed"])
-            self.assertEqual(sum(len(d.get("lines", [None])) for d in check["diagnostics"][:-1]), 100)
+            self.assertEqual((check["total"], check["shown"], check["hidden"]), (1007, 100, 907))
+            self.assertEqual(check["hiddenBySeverity"], dict(error=7, warning=900, info=0, hint=0))
+            self.assertEqual(check["diagnostics"][1]["severity"], "info")
+            self.assertTrue(check["diagnostics"][1]["changed"])
+            self.assertEqual(sum(len(d.get("lines", [None])) for d in check["diagnostics"]), 100)
             errors = self.mcp.call("check_module", **self.address, severity="error", offset=100)
             self.assertEqual((errors["total"], len(errors["diagnostics"])), (106, 6))
 
@@ -379,25 +558,28 @@ class EditModuleSource(McpArea):
         return json.loads(message.split("check_module(", 1)[1].removesuffix(")."))
 
     def test_retry_for_disjoint_changes_and_deletions(self):
-        self.file.write_bytes(b"// x\n// other\n" * 23)
+        self.file.write_bytes(b"// x\n// other\n" * 4000)
         with patch.object(bsl_service.LanguageServer, "assist", return_value=dict(state="busy")):
             result = self.change(dict(oldText="x", newText="y", all=True), check=True)
             args = self.retry_args(result)
-            self.assertEqual(args, dict(self.address, ranges=[[i, i] for i in range(1, 47, 2)]))
-        items = [dict(range=dict(start=dict(line=i, character=0)), severity=2, message="Пример") for i in range(46)]
+            self.assertFalse(result["check"]["baseline"])
+            self.assertEqual(args, dict(self.address, important=True))
+            self.assertLess(len(result["check"]["message"]), 250)
+        items = [remark(1, "Style", 3), remark(2, "UnresolvedName"), remark(500, "SemicolonPresence", 3),
+                 remark(8000, "ParseError", 1), remark(8, "OtherWarning")]
         with patch.object(bsl_service.LanguageServer, "assist", side_effect=[dict(state="ready"), dict(items=items)]):
             page = self.mcp.call("check_module", **args)
-        self.assertEqual([d["line"] for d in page["diagnostics"]], list(range(1, 47, 2)))
-        self.assertEqual(page["hiddenBySeverity"]["warning"], 23)
+        self.assertEqual([d["line"] for d in page["diagnostics"]], [8000, 2, 500, 8])
+        self.assertEqual(page["hiddenBySeverity"], dict(error=0, warning=0, info=1, hint=0))
         with patch.object(bsl_service.LanguageServer, "assist", return_value=dict(state="busy")):
             source = self.read()["source"].replace("// y", "// z", 1)
             whole = self.mcp.call(WHOLE, **self.address, revision=result["revision"], source=source, check=True)
-            self.assertEqual(self.retry_args(whole), dict(self.address, startLine=1, endLine=1))
+            self.assertEqual(self.retry_args(whole), args)
             inserted = self.mcp.call(WHOLE, **self.address, revision=whole["revision"], check=True,
                                      source=source.replace("// other", "// a\n// b\n// other", 1))
-            self.assertEqual(self.retry_args(inserted), dict(self.address, startLine=2, endLine=3))
+            self.assertEqual(self.retry_args(inserted), args)
             removed = self.change(dict(startLine=1, endLine=1, newText=""), check=True)
-            self.assertEqual(self.retry_args(removed), dict(self.address, severity="error"))
+            self.assertEqual(self.retry_args(removed), args)
 
     def test_inflight_check_expires_and_restores_draft(self):
         server = self.ws.language(self.ws.resolve(COMMON)[0])
@@ -418,7 +600,7 @@ class EditModuleSource(McpArea):
             waiting.assert_called_once()
         self.assertTrue(result["saved"])
         self.assertEqual(result["check"]["state"], "timeout")
-        self.assertEqual(self.retry_args(result), dict(self.address, startLine=2, endLine=2))
+        self.assertEqual(self.retry_args(result), dict(self.address, important=True))
         calls = [call.kwargs for call in send.call_args_list]
         self.assertEqual([c["method"] for c in calls], ["textDocument/didChange", "textDocument/diagnostic",
                                                        "$/cancelRequest", "textDocument/didChange"])
@@ -444,7 +626,7 @@ class EditModuleSource(McpArea):
             waiting.assert_called_once()
         self.assertTrue(result["saved"] and newer[0]["saved"])
         self.assertEqual((result["check"]["state"], newer[0]["check"]["state"]), ("stale", "busy"))
-        self.assertEqual(self.retry_args(newer[0]), dict(self.address, startLine=2, endLine=2))
+        self.assertEqual(self.retry_args(newer[0]), dict(self.address, important=True))
         self.assertEqual([c.kwargs["method"] for c in send.call_args_list],
                          ["textDocument/didOpen", "textDocument/didClose"])
         self.assertNotIn(uri, server.versions)
@@ -467,7 +649,8 @@ class EditModuleSource(McpArea):
             assert.deepEqual(actions, ["status", "checkFile"]);
             assert.equal(result.check.state, "starting");
             assert.match(result.check.message, /запускается/);
-            assert.ok(result.check.message.includes('check_module({"projectName":"Проект","modulePath":"Module.bsl","startLine":4,"endLine":9})'));
+            assert.equal(result.check.baseline, false);
+            assert.ok(result.check.message.includes('check_module({"projectName":"Проект","modulePath":"Module.bsl","important":true})'));
         """
         subprocess.run(["node", "--input-type=module", "-e", script, (APP / "mcpCheck.mjs").as_uri()], check=True)
 
@@ -481,7 +664,7 @@ class EditModuleSource(McpArea):
         self.assertTrue(result["saved"])
         self.assertEqual(result["check"]["state"], "timeout")
         self.assertIn("check_module", result["check"]["message"])
-        self.assertEqual(self.retry_args(result), dict(self.address, startLine=2, endLine=2))
+        self.assertEqual(self.retry_args(result), dict(self.address, important=True))
         self.assertEqual(result["revision"], self.read()["revision"])
         self.assertIn("Цена", self.read()["source"])
 

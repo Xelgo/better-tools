@@ -25,15 +25,20 @@ const structuredProperties = z.array(z.union([
 ])).length(1);
 
 // Keep the reader's distinction between a borrowed member and a read-only member of the original.
-function bindings(doc, project) {
+function bindings(doc, project, brief = false) {
   const info = doc.bindingInfo;
-  if (!project.extension) return info;
+  if (!project.extension && !brief) return info;
   const nodes = [...doc.nodes, ...(doc.baseFormAttributes ?? []), ...(doc.baseFormMembers ?? [])];
   const members = (kind, rows = []) => {
     const byName = new Map(rows.map((row) => [row.name, row]));
     return nodes.filter((n) => n.kind === kind && (kind === "Button" || n.parent === "0"))
       .map((n) => {
-        const item = { name: n.name, ...byName.get(n.name), origin: n.extensionOrigin ?? "own" };
+        const item = { name: n.name, ...byName.get(n.name) };
+        if (project.extension) item.origin = n.extensionOrigin ?? "own";
+        if (brief && kind === "Attribute") {
+          item.types = info.mainAttribute?.name === n.name ? info.mainAttribute.types : doc.formPaths?.[n.name]?.types;
+          if (!item.types?.length) item.dataType = n.props.find(p => p.key === "Type")?.value;
+        }
         if (item.origin === "source" && doc.extensionForm?.minimal) {
           if (kind === "Command") item.handler = n.props.find(p => p.key === "Action")?.value || "";
           if (kind === "Button") item.command = n.props.find(p => p.key === "CommandName")?.value || "";
@@ -41,6 +46,7 @@ function bindings(doc, project) {
         return item;
       });
   };
+  if (!project.extension) return { ...info, attributes: members("Attribute") };
   return { ...info, attributes: members("Attribute"), commands: members("Command", info.commands),
     buttons: members("Button", info.buttons), extensionForm: doc.extensionForm, stamp: doc.stamp };
 }
@@ -154,6 +160,7 @@ function briefLayout(item) {
   const { kind, ref, name, data, origin, changed, barRef, children, bar } = item;
   const result = { kind, ref, name, data, origin, changed, barRef,
     children: children.map(briefLayout), bar: bar.map(briefLayout) };
+  if (item.title) result.title = item.title;
   for (const key of ["SearchStringAddition", "SearchControlAddition", "ViewStatusAddition"]) {
     if (item[key]) result[key] = { ref: item[key].ref };
   }
@@ -236,7 +243,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "bind_form_event",
-    "Событие формы или элемента из events и eventTargets снимка. Для внешнего отчёта или обработки укажите в projectName имя объекта или общей папки. Для заимствованных укажите callType. При createHandler имя можно пропустить. Создание процедуры обновит открытый модуль и может заменить черновик. Пустой handler снимает привязку.",
+    "Событие формы или элемента из events и eventTargets полного снимка (без brief=true). Для внешнего отчёта или обработки укажите в projectName имя объекта или общей папки. Для заимствованных укажите callType. При createHandler имя можно пропустить. Создание процедуры обновит открытый модуль и может заменить черновик. Пустой handler снимает привязку.",
     {
       formPath: fqn,
       event: z.string().min(1),
@@ -371,7 +378,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "add_form_element",
-    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPath можно задать kind из dataPaths[путь].kinds в снимке или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata. Для списка используйте form_dynamic_list. Для таблицы списка columns задаёт пути колонок в нужном порядке, [] создаёт пустую таблицу. Чтобы добавить несколько колонок в готовую таблицу или группу колонок, передайте parent и columns без dataPath.",
+    "Добавить элемент управляемой формы, в том числе во внешнем объекте. Для dataPaths, formElementKinds и formFieldKinds запросите полный снимок без brief=true. Для dataPath можно задать kind из dataPaths[путь].kinds или оставить вид по умолчанию. Без привязки возьмите kind из formElementKinds либо formFieldKinds для полей. parent и before — имена контейнера и следующего элемента, source — таблица дополнения. Для реквизита формы укажите kind=Attribute, name и type как в create_metadata. Для списка используйте form_dynamic_list. Для таблицы списка columns задаёт пути колонок в нужном порядке, [] создаёт пустую таблицу. Чтобы добавить несколько колонок в готовую таблицу или группу колонок, передайте parent и columns без dataPath.",
     {
       formPath: fqn,
       revision: z.string(),
@@ -494,7 +501,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
   );
   tool(
     "get_form_layout_snapshot",
-    "Начните с brief=true. Снимок содержит дерево элементов с именами, видами, ref и путями данных (data), основной реквизит (mainAttribute), команды и версии файлов. Полный снимок по умолчанию включает также доступные пути с типами и видами (dataPaths), события и оформление. В полном режиме можно раскрыть ссылку списка через listReference, например Список.Ref. Настройки списка читает и меняет form_dynamic_list. Для свойств передайте refs и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
+    "Начните с brief=true. Снимок содержит дерево элементов с именами, заданными заголовками (title), видами, ref и путями данных (data), реквизиты с типами (attributes), основной реквизит (mainAttribute), команды и версии файлов. Полный снимок по умолчанию включает также доступные пути с типами и видами (dataPaths), события и оформление. В полном режиме можно раскрыть ссылку списка через listReference, например Список.Ref. Настройки списка читает и меняет form_dynamic_list. Для свойств передайте refs и revision в form_element_properties. Для внешнего отчёта или обработки передайте FQN формы и имя объекта или общей папки в projectName. В расширении extensionForm.outdated показывает, изменилась ли основная форма. В старых формах с extensionForm.minimal элементы с origin=source доступны только для чтения. Чтобы добавить разметку, вызовите refresh_form или повторите borrow_metadata.",
     { formPath: fqn, brief: z.boolean().optional(),
       listReference: z.string().min(1).optional().describe("Прямой путь с reference=true из dataPaths") },
     async ({ formPath, listReference, brief }, project) => {
@@ -513,7 +520,7 @@ export function registerFormTools(register, { fqn, properties, fieldNames, resol
       };
       const tree = layout(doc, project);
       if (brief) {
-        const { mainAttribute, attributes, commands, buttons, moduleRevision, stamp, extensionForm } = bindings(doc, project);
+        const { mainAttribute, attributes, commands, buttons, moduleRevision, stamp, extensionForm } = bindings(doc, project, true);
         return { ...briefLayout(tree), ...hint, revision: doc.revision, moduleRevision, stamp, extensionForm,
           mainAttribute, attributes, commands, buttons };
       }

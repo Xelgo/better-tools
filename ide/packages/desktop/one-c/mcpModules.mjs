@@ -273,7 +273,7 @@ export async function readModule(api, { projectName, modulePath, startLine, endL
 }
 
 async function save(api, { projectName, modulePath, revision, check }, change) {
-  const { kind, path } = await moduleDocument(api, projectName, modulePath);
+  const { kind, path, doc } = await moduleDocument(api, projectName, modulePath);
   let saved;
   try {
     saved = await api("save", path, { revision, ...change, ...(check && "text" in change && { trackChanges: true }) });
@@ -292,7 +292,9 @@ async function save(api, { projectName, modulePath, revision, check }, change) {
   const result = { modulePath, project: kind, revision: saved.revision, ...saved.method,
     ...(saved.edits && { edits: saved.edits }),
     ...(saved.externalBuild && { build: saved.externalBuild }) };
-  return check ? checkSaved(api, path, result, change.method?.action, saved.changedLines, projectName) : result;
+  if (!check) return result;
+  const before = !doc.missing && doc.revision === revision ? { revision, text: doc.text } : undefined;
+  return checkSaved(api, path, result, change.method?.action, saved.changedLines, projectName, before);
 }
 
 export const editSource = (api, { edits, ...args }) => save(api, args, { edits });

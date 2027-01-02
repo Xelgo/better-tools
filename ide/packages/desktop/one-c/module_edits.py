@@ -32,26 +32,36 @@ def module_update(raw, body):
     return updated, details
 
 
+def matching_lines(before, after):
+    """Yield unchanged blocks (old start, new start, length), counting from zero."""
+    first, stop = 0, min(len(before), len(after))
+    while first < stop and before[first] == after[first]:
+        first += 1
+    tail = 0
+    while tail < stop - first and before[-1 - tail] == after[-1 - tail]:
+        tail += 1
+    yield 0, 0, first
+    old, new = len(before) - tail, len(after) - tail
+    # Bound the quadratic part under the writer. Treat a large ambiguous replacement as one edit.
+    if max(old, new) - first <= 256:
+        match = SequenceMatcher(None, before[first:old], after[first:new], autojunk=False)
+        for a, b, size in match.get_matching_blocks():
+            if size:
+                yield first + a, first + b, size
+    elif old == new:
+        for i in range(first, new):
+            if before[i] == after[i]:
+                yield i, i, 1
+    yield old, new, tail
+
+
 def changed_lines(raw, text):
     before, after = EOL.split(raw.decode("utf-8-sig")), EOL.split(text)
-    extra = bytearray()
-    # Repeated lines are poor anchors. Compare by position if the line count is unchanged.
-    if len(before) == len(after):
-        for number, (old, new) in enumerate(zip(before, after), 1):
-            if old != new:
-                mark_lines(extra, number, number)
-    else:
-        # Trim matching ends before SequenceMatcher ignores frequent lines.
-        first, stop = 0, min(len(before), len(after))
-        while first < stop and before[first] == after[first]:
-            first += 1
-        tail = 0
-        while tail < stop - first and before[-1 - tail] == after[-1 - tail]:
-            tail += 1
-        changes = SequenceMatcher(None, before[first:len(before) - tail], after[first:len(after) - tail])
-        for tag, _, _, start, end in changes.get_opcodes():
-            if tag in ("insert", "replace"):
-                mark_lines(extra, first + start + 1, first + end)
+    extra, cursor = bytearray(), 0
+    for _, start, size in matching_lines(before, after):
+        if start > cursor:
+            mark_lines(extra, cursor + 1, start)
+        cursor = start + size
     return b64encode(extra).decode("ascii")
 
 

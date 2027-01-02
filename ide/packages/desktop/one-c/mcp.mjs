@@ -574,14 +574,15 @@ tool(
 );
 tool(
   "check_module",
-  "Проверить сохранённый модуль тем же BSL Analyzer, что и в редакторе. Для отбора укажите startLine и endLine с единицы включительно или имя метода в method. Можно указать уровень severity. В total число совпадений, в hidden — число остальных замечаний, в hiddenBySeverity — их распределение по уровням. includeAll=false скрывает info и hint. Читайте до nextOffset=null. Проверка выполнена только при state=checked, иначе следуйте message. В tabs видны совпадения с файлом (current), ожидание обновления (pending), черновики (edited) и окна без ответа (unknown). В platform версия и источник сведений о платформе (installed или builtin), null, если источник неизвестен. Для расширения укажите его имя в projectName.",
+  "Проверить сохранённый модуль тем же BSL Analyzer, что и в редакторе. Для отбора укажите startLine и endLine с единицы включительно или имя метода в method. В ответ войдут замечания, которые пересекают этот участок. Можно указать уровень severity. В total число совпадений, в hidden — число остальных замечаний, в hiddenBySeverity — их распределение по уровням. includeAll=false скрывает info и hint. Читайте до nextOffset=null. Проверка выполнена только при state=checked, иначе следуйте message. В tabs видны совпадения с файлом (current), ожидание обновления (pending), черновики (edited) и окна без ответа (unknown). В platform версия и источник сведений о платформе (installed или builtin), null, если источник неизвестен. Для расширения укажите его имя в projectName.",
   {
     ...moduleAddress,
     startLine: z.int().positive().optional(),
     endLine: z.int().positive().optional(),
     ranges: z.array(z.array(z.int().positive()).length(2)).min(1).optional()
-      .describe("Для нескольких участков передайте пары [начало, конец] из сообщения после записи."),
+      .describe("Для нескольких участков передайте пары [начало, конец]."),
     method: z.string().trim().min(1).optional(),
+    important: z.boolean().optional().describe("Ошибки, предупреждения и сообщения info о возможных ошибках компиляции. После записи проверьте так весь модуль."),
     severity: z.enum(["error", "warning", "info", "hint"]).optional(),
     includeAll: z.boolean().default(true),
     ...page,
