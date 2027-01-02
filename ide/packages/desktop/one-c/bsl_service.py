@@ -57,9 +57,9 @@ def analyzer_environment(cache):
     return env
 
 
-def _candidates(root, locked, forms, stream=False, descend=None, *, strict=False):
+def _candidates(root, locked, forms, stream=False, descend=None, *, strict=False, metadata=False):
     # The native inventory returns the complete list. The panel needs the first file immediately.
-    if core and not stream:
+    if core and not stream and not metadata:
         yield from core.modules(root, set(EXCLUDED_DIRS), locked, forms)
         return
     folders = [root]
@@ -82,7 +82,7 @@ def _candidates(root, locked, forms, stream=False, descend=None, *, strict=False
                     if entry.is_dir(follow_symlinks=False):
                         if name not in EXCLUDED_DIRS and entry.path not in locked and (not descend or descend(entry.path)):
                             folders.append(entry.path)
-                    elif (name.endswith('.bsl') or (forms and entry.name == 'Form.xml')
+                    elif (name.endswith('.bsl') or (metadata and name.endswith('.xml')) or (forms and entry.name == 'Form.xml')
                           or (stream and name.endswith('module.bin'))) and entry.is_file():
                         yield entry.path
         except OSError:
@@ -394,7 +394,7 @@ class LanguageServer(Documents):
         self.activity = None
         self.dump = dump
         self.callers = Dependencies(dump, lambda: project_files(dump, skip=nested))
-        self.problems = ProjectProblems(self)
+        self.problems = ProjectProblems(self, nested)
         self.analyzer_host = analyzer_host
         self.dependencies = dependencies
         self.base_dump = self.configuration_dump(dump) or (dependencies[0].base_dump if dependencies else None)
@@ -706,6 +706,8 @@ class LanguageServer(Documents):
             self._start_failed(exc)
         finally:
             self.problems.started.set()
+            with self.buffer_gate:
+                self.buffer_gate.notify_all()
 
     def _start_failed(self, exc):
         reason = error_text(exc) or tr.shared("Истекло время ожидания ответа BSL Analyzer.")
@@ -720,6 +722,7 @@ class LanguageServer(Documents):
             self.preparing = None
             if self.activity:
                 self.activity.log.step(tr("Запуск языкового сервера"))
+        self.problems.prime()
         folder = self._analysis_root()
         with self.lifecycle:
             # A cancelled start must not launch a process after the settings are ready.
@@ -793,6 +796,7 @@ class LanguageServer(Documents):
                 return
             self.closed = True
             self.callers.stopped.set()
+            self.problems.stop()
             if self.state != "cancelled":
                 self.state = 'failed'
             self.loaded.set()

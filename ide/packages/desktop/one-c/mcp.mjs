@@ -574,7 +574,7 @@ tool(
 );
 tool(
   "get_project_problems",
-  'Замечания BSL из панели "Проблемы" по конфигурации, расширению или внешнему объекту. При starting или running повторите вызов. Только state=checked означает, что проверены все доступные модули. Смотрите checkedModules и uncheckedModules. При stale или failed проверка неполна. Итоги total, bySeverity и byCode учитывают фильтры. В diagnostics для повторов указаны lines с парами [строка, колонка]. source=saved означает сохранённый текст, draft — черновик со скрытым сообщением. Для следующей страницы передайте snapshot, offset=nextOffset и те же фильтры. При state=snapshot данные относятся к моменту первой страницы. При expired начните заново без snapshot. Для проверки одного файла на диске используйте check_module.',
+  'Замечания BSL из панели "Проблемы" по проекту. При starting или running повторите вызов. Только state=checked без фильтров даёт итоги всего проекта. При partial итоги относятся к проверенным модулям. См. uncheckedModules и failedModules. При stale и reason=reloadRequired перезапустите BSL Analyzer. Итоги total, bySeverity и byCode учитывают фильтры. В diagnostics для повторов указаны lines с парами [строка, колонка]. source=saved означает файл, draft — черновик без сообщения. Для следующей страницы передайте snapshot, offset=nextOffset и те же фильтры. При state=snapshot данные относятся к первой странице. При expired начните заново без snapshot. Для проверки файла на диске используйте check_module.',
   {
     projectName: z.string(),
     objects: z.array(z.string().trim().min(1)).max(100).optional()
@@ -583,7 +583,8 @@ tool(
     severity: z.enum(["error", "warning", "info", "hint"]).optional(),
     code: z.string().min(1).optional().describe("Точный код правила."),
     important: z.boolean().optional().describe("Ошибки, предупреждения и info о возможных ошибках компиляции."),
-    text: z.string().min(1).max(512).optional().describe("Часть сообщения без учёта регистра."),
+    text: z.string().min(1).max(512).optional().describe("Часть сообщения без учёта регистра. Пропускает черновики."),
+    retry: z.boolean().optional().describe("Повторить проверку сбойных модулей или продолжить после остановки. Укажите один раз."),
     summaryOnly: z.boolean().optional().describe("Только итоги без строк."),
     snapshot: z.string().min(1).optional(),
     ...page,

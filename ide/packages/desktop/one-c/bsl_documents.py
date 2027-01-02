@@ -8,6 +8,7 @@ import re
 import time
 
 from bsl_dependencies import DESCRIPTOR
+from bsl_problems import BackgroundCheck, YieldCheck
 from language import tr
 
 
@@ -139,9 +140,13 @@ class DocumentQueue:
 
 class Documents:
     @contextmanager
-    def _buffers(self, uri=None, *, wait=True, editor=False, check=None):
+    def _buffers(self, uri=None, *, wait=True, editor=False, check=None, background=False):
         # Admit a document and a buffer user together. Never wait for one while holding the other.
         with self.buffer_gate:
+            if background:
+                self.problems.active.remaining()
+            else:
+                self.problems.interrupt()
             doc = self.documents.setdefault(uri, DocumentQueue())
             queue = doc.editors if editor else doc.checks
             ticket = object()
@@ -204,14 +209,16 @@ class Documents:
                 self.reports.pop((uri, previous[0]), None)
             self._send(method='textDocument/didClose', params=dict(textDocument=dict(uri=uri)))
 
-    def _fixable(self, uri, items):
+    def _fixable(self, uri, items, background=None):
         if not items or not self.quick_fixes:
             return set()
         end = max((item['range']['end'] for item in items), key=lambda p: (p['line'], p['character']))
         try:
             actions = self._request('textDocument/codeAction', dict(
                 textDocument=dict(uri=uri), range=dict(start=dict(line=0, character=0), end=end),
-                context=dict(only=['quickfix'], diagnostics=items)))
+                context=dict(only=['quickfix'], diagnostics=items)), check=background)
+        except YieldCheck:
+            raise
         except (RuntimeError, TimeoutError):
             # A missing code action must not invalidate the diagnostic report.
             return set()
@@ -253,7 +260,12 @@ class Documents:
         items = [item for item in filter_diagnostics(rel, text, items, self.dump)
                  if item.get("code") not in self.disabled]
         # Neither report after a write needs code actions.
-        fixes = set() if saved_check else self._fixable(uri, items)
+        if isinstance(saved_check, BackgroundCheck):
+            saved_check.remaining()
+            saved_check.timeout = 6
+            fixes = self._fixable(uri, items, saved_check)
+        else:
+            fixes = set() if saved_check else self._fixable(uri, items)
         if saved_check:
             saved_check.remaining()
         # The analyzer has no quick fixes for our own rules.
@@ -319,7 +331,7 @@ class Documents:
             check.preview = check.cancel = None
         return [signature(item) for item in items]
 
-    def _check_file(self, uri, rel, path, saved=False, saved_check=None, method=None):
+    def _check_file(self, uri, rel, path, saved=False, saved_check=None, method=None, *, background=None):
         """MCP checks disk under the document lock. The last LSP buffer may lag even a clean tab."""
         def lines(value):
             return value.replace('\r\n', '\n').replace('\r', '\n')
@@ -340,11 +352,13 @@ class Documents:
         # The last report may be older than changes in other modules.
         if saved_check:
             saved_check.remaining()
+        if background:
+            background.remaining()
         if not self.skip_analyzer:
             self._sync(uri, text, force=True)
         try:
             settings = self.disabled, self.severity, self.platform
-            result = dict(self._diagnose(uri, rel, text, saved_check), revision=revision, platform=self.platform)
+            result = dict(self._diagnose(uri, rel, text, saved_check or background), revision=revision, platform=self.platform)
             if bounds:
                 result["methodRange"] = bounds
             if saved_check:
@@ -432,6 +446,12 @@ class Documents:
                 self._sync(uri, draft)
 
     def assist(self, body, *, background=False):
+        if background or body['action'] == 'status':
+            return self._assist(body, background)
+        with self.problems.priority():
+            return self._assist(body, False)
+
+    def _assist(self, body, background):
         action = body['action']
         if action == 'status':
             return self.status()
@@ -456,7 +476,8 @@ class Documents:
             elif not self.external_root and not self.skip_analyzer:
                 self._send(method='workspace/didChangeWatchedFiles', params=dict(
                     changes=[dict(uri=path.as_uri(), type=2 if path.is_file() else 3)]))
-            paths = self.callers.dependents(body['path'], background=background)
+            paths = self.callers.dependents(body['path'], background=background,
+                                            created=background and body.get("created", False))
             self.problems.invalidate(paths)
             return dict(paths=paths)
         if (action not in ('completion','signatureHelp','hover','documentHighlight','close','diagnostic','checkFile')
@@ -480,7 +501,7 @@ class Documents:
             return dict(skipped=True,items=[])
         preview = body.get('preview') is True and action in (
             'diagnostic', 'hover', 'signatureHelp', 'documentHighlight')
-        with self._buffers(uri, editor=action != "checkFile"), self._preview_buffer(uri, preview):
+        with self._buffers(uri, editor=action != "checkFile", background=background), self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
                 self.problems.invalidate([body['path']])

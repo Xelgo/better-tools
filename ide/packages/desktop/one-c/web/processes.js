@@ -210,7 +210,7 @@ window.createProcesses = ({ modal, post, progress, refreshProgress, openReview }
       summary(select, run, item.state === "running" && !item.bsl && !item.cache);
       cancel.disabled = (!request && !item.cancel) || waiting;
       cancel.setAttribute("aria-label", tr("Остановить операцию · {textContent}", { textContent: (title.textContent) + "" }));
-      cancel.title = item.cancel ? tr("Остановить") : item.cache ? tr("Остановить расчёт кеша") : tr("Остановить принудительно. Возможна частичная запись изменений.");
+      cancel.title = item.cancel || item.bsl ? tr("Остановить") : item.cache ? tr("Остановить расчёт кеша") : tr("Остановить принудительно. Возможна частичная запись изменений.");
       if (item.bslProject) cancel.title = tr("Отменить запуск BSL Analyzer");
       cancel.onclick = item.cancel || (() => stop(item));
       select.onclick = () => render(snapshot, item);

@@ -1580,6 +1580,7 @@ class Handler(WebFileHandler):
                         changes = dict(changes, points=breakpoints.news(self.server.workspace, int(seen)))
                     self.reply(dict(changes, workspaceRevision=self.server.workspace.state["revision"],
                                     platformRunning=self.server.workspace.busy(),
+                                    mcpRunning=any(s.problems.worker for s in self.server.workspace.languages.copy().values()),
                                     baseStatus=bases.revision if bases else 0))
                     return
                 if path == '/api/base-status':

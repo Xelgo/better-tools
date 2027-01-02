@@ -224,6 +224,8 @@ class Workspace:
                 bsl.append(self.analyzer.activity.snapshot)
             for project in self.state["projects"]:
                 server = self.languages.get(self.dumps.get(project["id"]))
+                if server and (scan := server.problems.process(project)):
+                    bsl.append(scan)
                 if not server or not server.activity or not server.activity.snapshot:
                     continue
                 bsl.append(dict(server.activity.snapshot, chainId="bsl-start-" + project["id"],
@@ -297,7 +299,7 @@ class Workspace:
                 worker.stop_operation(token)
                 return self.progress()
         for server in self.languages.values():
-            if server.cancel_start(token):
+            if server.cancel_start(token) or token and server.problems.stop(token):
                 return self.progress()
         if self.sources and self.sources.stop_cache(token):
             return self.progress()

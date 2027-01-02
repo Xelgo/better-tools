@@ -481,7 +481,7 @@ window.watchMetadata = () => {
     usageSearch.sync(changes);
     gitHistory.follow(changes.history);
     debugTools.syncPoints(changes.points);
-    if (changes.cacheRunning || changes.platformRunning) projects.processStarted();
+    if (changes.cacheRunning || changes.platformRunning || changes.mcpRunning) projects.processStarted();
     await projects.updateBaseStatus(changes.baseStatus);
     const changed = new Set(changes.paths);
     moduleSearch.sync(changes);

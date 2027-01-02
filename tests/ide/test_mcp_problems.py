@@ -5,12 +5,14 @@ import os
 from pathlib import Path
 import sys
 from threading import Event
+import time
 from unittest.mock import patch
 
 from test_mcp_edit_source import configuration, remark
 from test_mcp_modules import COMMON, EMPTY, OUTER, PURPOSE, McpArea, app, bsl_service, descriptor, method, write
 from projects import prefix
 from bsl_problems import Report, Snapshot, pack
+from bsl_documents import Documents
 
 TOOL = "get_project_problems"
 MAIN = "Учёт"
@@ -229,8 +231,376 @@ class Problems(McpArea):
         self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [COMMON, EMPTY])
         self.assertEqual(self.server.assist(dict(action="dependents", path=COMMON))["paths"], [EMPTY])
 
+    def panel(self):
+        scan = self.server.assist(dict(action="projectFiles"))
+        for path in scan["paths"]:
+            self.server.assist(dict(action="checkFile", path=path, scanId=scan["scanId"]))
+        self.diagnose.reset_mock()
+
+    def test_removed_before_first_call(self):
+        write(self.root, EMPTY, "Общий.Показать();")
+        self.rows[EMPTY] = []
+        self.panel()
+        (self.root / COMMON).rename(self.folder / "removed.bsl")
+        self.rows[EMPTY] = [remark(1, "Missing", 1)]
+        self.start()
+        self.assertEqual(self.query()["byCode"], {"Missing": 1})
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [EMPTY])
+
+    def test_created_before_first_call_builds_caller_index(self):
+        write(self.root, EMPTY, "Новый.Два();")
+        self.panel()
+        self.assertIsNone(self.server.callers.disk)
+        added = "CommonModules/Новый/Ext/Module.bsl"
+        write(self.root, added, method("Два"))
+        self.rows[EMPTY] = self.rows[added] = []
+        self.start()
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [added, EMPTY])
+        self.assertEqual(self.query()["bySeverity"]["error"], 0)
+
+    def test_renamed_before_first_call(self):
+        write(self.root, EMPTY, "Общий.Показать();")
+        self.rows[EMPTY] = []
+        self.panel()
+        renamed = COMMON.replace("Общий", "Новый")
+        (self.root / "CommonModules/Общий").rename(self.root / "CommonModules/Новый")
+        self.rows[renamed] = []
+        self.rows[EMPTY] = [remark(1, "Missing", 1)]
+        self.start()
+        result = self.query()
+        self.assertEqual((result["checkedModules"], result["byCode"]), (2, {"Missing": 1}))
+
+    def test_new_module_already_seen_in_panel_still_invalidates_caller(self):
+        write(self.root, EMPTY, "Новый.Два();")
+        self.start()
+        added = "CommonModules/Новый/Ext/Module.bsl"
+        write(self.root, added, method("Два"))
+        self.rows[EMPTY] = self.rows[added] = []
+        self.server.assist(dict(action="checkFile", path=added))
+        self.diagnose.reset_mock()
+        self.start()
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [EMPTY])
+        self.assertEqual(self.query()["bySeverity"]["error"], 0)
+
+    def test_checkout_invalidates_unchanged_modules(self):
+        write(self.root, ".git/HEAD", "ref: refs/heads/main")
+        self.panel()
+        write(self.root, ".git/HEAD", "ref: refs/heads/feature")
+        self.rows[COMMON] = [remark(1, "Branch", 1)]
+        self.start()
+        self.assertEqual(self.query()["byCode"], {"Branch": 1, "Fatal": 1})
+        self.assertEqual(self.diagnose.call_count, 2)
+
+    def stale_xml(self, path):
+        self.start()
+        for args in ({}, {"retry": True}):
+            stale = self.query(**args)
+            self.assertEqual((stale["state"], stale["reason"], stale["checkedModules"], stale["uncheckedModules"]),
+                             ("stale", "reloadRequired", 0, 2))
+            self.assertNotIn("total", stale)
+        self.server._send.assert_any_call(method="workspace/didChangeWatchedFiles", params=dict(
+            changes=[dict(uri=(self.root / path).as_uri(), type=2)]))
+
+    def test_common_module_flag_before_first_call(self):
+        path = "CommonModules/Общий.xml"
+        self.panel()
+        write(self.root, path, descriptor("CommonModule", "Общий", "", "<Server>false</Server>"))
+        self.stale_xml(path)
+
+    def test_removed_attribute_and_excluded_metadata(self):
+        path = "Catalogs/Товары.xml"
+        write(self.root, path, descriptor("Catalog", "Товары", "<Attribute>Код</Attribute>"))
+        self.start()
+        write(self.root, ".metadata/BetterTools/ignored.xml", "<test/>")
+        self.assertEqual(self.query()["state"], "checked")
+        write(self.root, path, descriptor("Catalog", "Товары"))
+        self.stale_xml(path)
+
+    def test_changed_inputs_while_assembling_snapshot(self):
+        self.start()
+        entered, release = Event(), Event()
+        match = Snapshot.matches
+
+        def block(snapshot, chunk):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return match(snapshot, chunk)
+
+        with patch.object(Snapshot, "matches", block), ThreadPoolExecutor(1) as pool:
+            answer = pool.submit(self.query)
+            try:
+                self.assertTrue(entered.wait(5))
+                write(self.root, EMPTY, "// edited")
+            finally:
+                release.set()
+            self.assertEqual(answer.result(5)["state"], "stale")
+        self.start()
+        self.assertEqual(self.query()["state"], "checked")
+
+    def test_bad_filters_do_not_claim_an_empty_result(self):
+        self.start()
+        for options in (dict(objects=["Catalog.Нет"]), dict(objects=["Catalog.Нет", "Catalog.Товары"]),
+                        dict(modulePath="Catalogs/Нет")):
+            reply = self.query(**options)
+            self.assertIn("list_modules", reply["error"])
+            self.assertIn("Нет", reply["error"])
+            self.assertNotIn("total", reply)
+        valid = self.query(objects=["Catalog.Товары"], code="Absent")
+        self.assertEqual((valid["matchedModules"], valid["total"]), (1, 0))
+
+    def test_recently_read_pages_survive_eight_other_filters(self):
+        self.start()
+        first = self.query(limit=1)
+        for code in range(7):
+            self.query(code=str(code))
+        second = self.query(snapshot=first["snapshot"], offset=1, limit=1)
+        self.assertEqual(second["nextOffset"], 2)
+        self.query(code="8")
+        self.assertEqual(self.query(snapshot=first["snapshot"], offset=2)["shown"], 4)
+
+    def test_invalid_utf8_then_fixed(self):
+        (self.root / COMMON).write_bytes(b"\xff")
+        self.start()
+        for _ in range(2):
+            answer = self.query()
+            self.assertEqual((answer["state"], answer["uncheckedModules"], answer["checkedModules"]),
+                             ("partial", 1, 1))
+            self.assertEqual(answer["failedModules"], [dict(modulePath=COMMON, reason="encoding")])
+            self.assertEqual(answer["byCode"], {"Fatal": 1})
+            self.assertEqual(answer["diagnostics"][0]["modulePath"], EMPTY)
+        write(self.root, COMMON, method("Исправлено"))
+        self.start()
+        self.assertEqual(self.query()["state"], "checked")
+
+    def test_failed_module_needs_one_explicit_retry(self):
+        self.diagnose.side_effect = [TimeoutError("private"), dict(items=self.rows[COMMON]), dict(items=[])]
+        self.start()
+        for _ in range(2):
+            result = self.query(modulePath=EMPTY)
+            self.assertEqual(result["state"], "partial")
+            self.assertEqual(result["matchedModules"], 1)
+            self.assertEqual(result["failedModules"], [dict(modulePath=EMPTY, reason="timeout")])
+            self.assertNotIn("private", str(result))
+        self.assertEqual(self.diagnose.call_count, 2)
+        self.assertEqual(self.query(retry=True)["state"], "running")
+        finish(self.server)
+        self.assertEqual(self.query()["state"], "checked")
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [EMPTY, COMMON, EMPTY])
+
+    def test_three_consecutive_timeouts_stop_the_run(self):
+        for n in range(5):
+            write(self.root, f"Extra{n}.bsl", "// extra")
+        self.diagnose.side_effect = [TimeoutError(), dict(items=self.rows[COMMON])] + [TimeoutError()] * 5
+        self.start()
+        for _ in range(2):
+            result = self.query()
+            self.assertEqual((result["state"], result["reason"], result["failedCount"], result["uncheckedModules"]),
+                             ("partial", "timeouts", 4, 6))
+            self.assertEqual(result["total"], 5)
+        self.assertEqual(self.diagnose.call_count, 5)
+
+    def test_failed_editor_refresh_keeps_old_markers_out_of_mcp(self):
+        self.start()
+        body = dict(action="diagnostic", path=COMMON, text="// draft", track=True)
+        self.diagnose.side_effect = RuntimeError("private")
+        with self.assertRaises(RuntimeError):
+            self.server.assist(body)
+        self.start()
+        result = self.query()
+        self.assertEqual(result["failedModules"], [dict(modulePath=COMMON, reason="open")])
+        self.assertEqual(result["byCode"], {"Fatal": 1})
+        self.diagnose.side_effect = None
+        self.diagnose.return_value = dict(items=[])
+        self.server.assist(dict(body, force=True))
+        self.assertEqual(self.query()["state"], "checked")
+
+    def test_file_changed_under_draft_only_blocks_that_module(self):
+        self.start()
+        self.server.assist(dict(action="diagnostic", path=COMMON, text="// editor", track=True))
+        write(self.root, COMMON, "// disk")
+        self.start()
+        for _ in range(2):
+            result = self.query()
+            self.assertEqual((result["state"], result["byCode"]), ("partial", {"Fatal": 1}))
+            self.assertEqual(result["failedModules"], [dict(modulePath=COMMON, reason="open")])
+        self.server.assist(dict(action="close", path=COMMON, track=True))
+        self.start()
+        self.assertEqual(self.query()["state"], "checked")
+
+    def test_idle_pauses_then_resumes_from_same_file(self):
+        with patch("bsl_problems.time") as clock:
+            clock.monotonic.return_value = 10
+
+            def expire(uri, rel, *_):
+                clock.monotonic.return_value = 311
+                return dict(items=self.rows[rel])
+
+            self.diagnose.side_effect = expire
+            self.start()
+            self.assertEqual(self.diagnose.call_count, 1)
+            self.start()
+            self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [EMPTY, COMMON])
+            self.assertEqual(self.query()["state"], "checked")
+
+    def blocked_pull(self):
+        server = self.server
+        entered, cancelled = Event(), Event()
+        self.diagnose.side_effect = Documents._collect_diagnostics.__get__(server)
+
+        def send(method, params, **kwargs):
+            if method == "$/cancelRequest":
+                cancelled.set()
+            if method == "textDocument/diagnostic":
+                if not entered.is_set():
+                    self.blocked = server.pending[kwargs["id"]]
+                    entered.set()
+                else:
+                    server.pending[kwargs["id"]].set_result(dict(items=[]))
+            if method == "textDocument/completion":
+                server.pending[kwargs["id"]].set_result([])
+
+        server._send.side_effect = send
+        self.assertEqual(self.query()["state"], "running")
+        self.assertTrue(entered.wait(5))
+        return cancelled
+
+    def test_completion_interrupts_same_file_pull(self):
+        cancelled = self.blocked_pull()
+        with ThreadPoolExecutor(1) as pool:
+            task = pool.submit(self.server.assist, dict(action="completion", path=EMPTY, text="// editor",
+                                                       line=0, character=0))
+            try:
+                self.assertTrue(cancelled.wait(5))
+                self.assertEqual(task.result(5), dict(result=[]))
+            finally:
+                self.blocked.set_result(dict(items=[]))
+        finish(self.server)
+        methods = [c.kwargs["method"] for c in self.server._send.call_args_list]
+        self.assertLess(methods.index("$/cancelRequest"), methods.index("textDocument/completion"))
+        self.assertEqual(self.query()["failedModules"], [dict(modulePath=EMPTY, reason="open")])
+
+    def test_write_keeps_baseline_during_background_pull(self):
+        cancelled = self.blocked_pull()
+        try:
+            result = self.server.assist(dict(action="checkFile", saved=True, path=COMMON,
+                revision=app.revision((self.root / COMMON).read_bytes()), before=dict(text="// previous"),
+                checkDeadline=time.time() * 1000 + 20000))
+            self.assertTrue(result["baseline"], result)
+            self.assertTrue(cancelled.wait(5))
+        finally:
+            self.blocked.set_result(dict(items=[]))
+        finish(self.server)
+        self.assertEqual(self.query()["state"], "checked")
+        self.assertEqual(self.server.buffer_users, 0)
+
+    def test_panel_interrupts_push_and_gets_the_next_turn(self):
+        server = self.server
+        server.pull = False
+        self.diagnose.side_effect = Documents._collect_diagnostics.__get__(server)
+        started, closed = Event(), Event()
+        pending = []
+
+        def send(method, params):
+            if method == "textDocument/didOpen":
+                doc = params["textDocument"]
+                future = server.reports[doc["uri"], doc["version"]]
+                if not pending:
+                    pending.append(future)
+                    started.set()
+                else:
+                    future.set_result([])
+            elif method == "textDocument/didClose":
+                closed.set()
+
+        server._send.side_effect = send
+        self.assertEqual(self.query()["state"], "running")
+        self.assertTrue(started.wait(5))
+        with ThreadPoolExecutor(1) as pool:
+            panel = pool.submit(server.assist, dict(action="checkFile", path=EMPTY))
+            try:
+                self.assertTrue(closed.wait(5))
+                self.assertIn("items", panel.result(5))
+            finally:
+                pending[0].set_result([])
+        finish(server)
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [EMPTY, EMPTY, COMMON])
+
+    def test_background_waits_for_foreground_in_another_module(self):
+        server = self.server
+        started, release = self.hold(COMMON)
+        waiting = Event()
+        wait = server.buffer_gate.wait
+
+        def observe(timeout=None):
+            waiting.set()
+            return wait(timeout)
+
+        with ThreadPoolExecutor(1) as pool, patch.object(server.buffer_gate, "wait", observe):
+            panel = pool.submit(server.assist, dict(action="checkFile", path=COMMON))
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertEqual(self.query()["state"], "running")
+                self.assertTrue(waiting.wait(5))
+                self.assertEqual(self.diagnose.call_count, 1)
+            finally:
+                release.set()
+            self.assertIn("items", panel.result(5))
+        finish(server)
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [COMMON, EMPTY])
+
+    def test_stop_in_processes_only_cancels_mcp(self):
+        with self.page() as page:
+            page.evaluate("projects.showProcesses()")
+            cancelled = self.blocked_pull()
+            stop = page.locator('[data-chain="bsl-mcp-main"] .chainStop')
+            try:
+                stop.click()
+                self.assertTrue(cancelled.wait(5))
+            finally:
+                self.blocked.set_result(dict(items=[]))
+            finish(self.server)
+            self.assertEqual(self.query()["state"], "cancelled")
+            self.assertEqual(self.server.state, "ready")
+            self.assertEqual(self.query(retry=True)["state"], "running")
+            finish(self.server)
+            self.assertEqual(self.query()["state"], "checked")
+
+    def test_stop_while_server_starts_leaves_startup_alone(self):
+        server = self.server
+        server.state = "starting"
+        self.assertEqual(self.query()["state"], "starting")
+        scan, = self.ws.progress()["bslProcesses"]
+        self.ws.stop_operation(scan["process"]["stopToken"])
+        finish(server)
+        self.assertFalse(server.problems.started.is_set())
+        self.assertEqual(server.state, "starting")
+        self.assertEqual(self.query()["state"], "cancelled")
+        server.state = "ready"
+        self.assertEqual(self.query(retry=True)["state"], "running")
+        finish(server)
+        self.assertEqual(self.query()["state"], "checked")
+
 
 class Projects(McpArea):
+    def test_extension_loses_freshness_on_base_change(self):
+        root, extra = self.folder / MAIN, self.folder / "Дополнение"
+        configuration(root)
+        configuration(extra, PURPOSE)
+        self.attach("configuration", root)
+        key = self.attach("extension", extra, owner="main")
+        write(extra, COMMON, method("Показать"))
+        server = self.ws.language(self.ws.resolve(prefix(key) + "Configuration.xml")[0])
+        server.state, server.diagnostics, server.pull = "ready", True, True
+        with patch.object(server, "_send"), patch.object(server, "_collect_diagnostics", return_value=dict(items=[])):
+            self.assertEqual(self.ask(TOOL, extra.name)["state"], "running")
+            finish(server)
+            self.assertEqual(self.ask(TOOL, extra.name)["state"], "checked")
+            write(root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+            self.assertEqual(self.ask(TOOL, extra.name)["state"], "running")
+            finish(server)
+            result = self.ask(TOOL, extra.name)
+            self.assertEqual((result["state"], result["uncheckedModules"]), ("stale", 1))
+
     def test_unavailable_analyzer(self):
         root = self.folder / MAIN
         configuration(root)

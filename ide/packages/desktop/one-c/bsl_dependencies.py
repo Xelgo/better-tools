@@ -193,7 +193,7 @@ class Dependencies:
             with self.lock:
                 self.saved.setdefault(path, self.baseline.get(path, signature))
 
-    def dependents(self, path, *, background=False):
+    def dependents(self, path, *, background=False, created=False):
         descriptor = DESCRIPTOR.fullmatch(path)
         file = self.dump.path(path)
         with self.disk_lock:
@@ -216,6 +216,9 @@ class Dependencies:
                     previous = self.saved.get(path, self.baseline.get(path))
                 # A headless refresh must not consume the panel's next file notification.
                 if background:
+                    if created:
+                        # The panel may already have remembered the new module's interface.
+                        previous = None
                     self.panel_before.setdefault(path, previous)
                 else:
                     previous = self.panel_before.get(path, previous)
@@ -223,12 +226,11 @@ class Dependencies:
                 if previous is None:
                     if common := COMMON.fullmatch(path):
                         names.add((common[1].lower(), ""))
-                if previous is None and self.disk is None:
+                if previous is None and self.disk is None and not background:
                     with self.lock:
                         hits = self._open(path, names, discarded=True)
                         self.saved[path] = current
-                        if not background:
-                            self.panel_before.pop(path, None)
+                        self.panel_before.pop(path, None)
                         return hits
             if names:
                 self._build()
