@@ -519,6 +519,7 @@ pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {
     // A previous workspace at this path may have allowed plaintext passwords.
     let options = Options {
         designer_password_in_args: Some(options.designer_password_in_args.unwrap_or(false)),
+        tools: options.tools.clone(),
         ..*options
     };
     save(home, &root, &options, true).inspect_err(|_| {
