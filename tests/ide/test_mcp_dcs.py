@@ -954,6 +954,17 @@ class McpDcs(unittest.TestCase):
                 self.assertEqual(self.read(id=target, prop="query")["text"], fake)
                 self.assertNotIn("warnings", self.edit(dict(flag, value=True)))
 
+    def test_autofill_last_query_of_batch(self):
+        self.serve()
+        target = "set:Продажи"
+        self.edit(dict(op="set", id=target, prop="autoFillFields", value=False))
+        first = "ВЫБРАТЬ 1 КАК А {ВЫБРАТЬ А} ПОМЕСТИТЬ В"
+        last = "ВЫБРАТЬ В.А КАК А ИЗ В КАК В"
+        query = dict(op="set", id=target, prop="query")
+        warning, = self.edit(dict(query, value=first + "; " + last))["warnings"]
+        self.assertEqual(warning["code"], "dcs-autofill")
+        self.assertNotIn("warnings", self.edit(dict(query, value=first + "; " + last + " {ВЫБРАТЬ А};")))
+
     def test_report_autofill_pagination(self):
         self.serve()
         report = dict(check=True, fqn="Report.Продажи")

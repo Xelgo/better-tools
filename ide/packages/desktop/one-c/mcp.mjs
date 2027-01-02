@@ -593,7 +593,7 @@ tool(
 );
 tool(
   "check_object",
-  "Ошибки в XML объекта метаданных (Catalog.Имя) вместе с его формами или одной формы (Catalog.Имя.Form.ИмяФормы, CommonForm.Имя) без запуска 1С: ссылки, типы, имена, UUID и id, обработчики. severity=warning — возможно ложное срабатывание. У отчёта с макетом СКД без основной схемы и основной формы появится предупреждение missing-main-dcs. Для запроса СКД с autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} появится dcs-autofill. Не заменяет validate_configuration. Проверяет конфликты имён со встроенными методами. Для остальных замечаний по BSL вызовите check_module. Читайте до nextOffset=null. Для расширения или внешнего объекта укажите его имя в projectName.",
+  "Ошибки в XML объекта метаданных (Catalog.Имя) вместе с его формами или одной формы (Catalog.Имя.Form.ИмяФормы, CommonForm.Имя) без запуска 1С: ссылки, типы, имена, UUID и id, обработчики. severity=warning — возможно ложное срабатывание. У отчёта с макетом СКД без основной схемы и основной формы появится предупреждение missing-main-dcs. Для запроса СКД отчёта с autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} появится dcs-autofill. Не заменяет validate_configuration. Проверяет конфликты имён со встроенными методами. Для остальных замечаний по BSL вызовите check_module. Читайте до nextOffset=null. Для расширения или внешнего объекта укажите его имя в projectName.",
   { projectName: z.string(), fqn, ...page },
   (args) => checkObject(api, args),
   false,

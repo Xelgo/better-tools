@@ -121,22 +121,24 @@ function hasSelection(text) {
     // An unfinished query must still be writable.
     return false;
   }
-  let start = -1;
+  let start = -1, found = false;
   for (const [i, token] of tokens.entries()) {
+    // The data set gets the result of the last query of the batch.
+    if (token.type === "Keyword" && token.value === "SELECT" && tokens[i - 1]?.raw === ";") found = false;
     if (token.raw === "{") {
       const next = tokens[i + 1];
       start = next?.type === "Keyword" && next.value === "SELECT" ? i : -1;
     } else if (token.raw === "}") {
-      if (start >= 0 && i > start + 2) return true;
+      if (start >= 0 && i > start + 2) found = true;
       start = -1;
     }
   }
-  return false;
+  return found;
 }
 
-export function queryWarning({ id, text, autoFill }, tr = (text) => text) {
+export function queryWarning({ id, text, autoFill }) {
   if (autoFill !== false || hasSelection(text)) return;
-  const message = tr('При autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} 1С может прервать формирование отчёта с ошибкой "Поле не найдено", даже если поле запроса указано в наборе. Установите autoFillFields=true или добавьте в запрос {ВЫБРАТЬ …}.');
+  const message = 'При autoFillFields=false без {ВЫБРАТЬ …} или {SELECT …} 1С может прервать формирование отчёта с ошибкой "Поле не найдено", даже если поле запроса указано в наборе. Установите autoFillFields=true или добавьте в запрос {ВЫБРАТЬ …}.';
   return { id, code: "dcs-autofill", message: id + ". " + message };
 }
 
