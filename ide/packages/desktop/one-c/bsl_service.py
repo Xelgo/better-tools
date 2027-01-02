@@ -87,7 +87,7 @@ def _candidates(root, locked, forms, stream=False, descend=None, *, strict=False
         except OSError:
             if strict or not stream or folder == root:
                 raise
-            yield dict(skipped=True)
+            yield dict(skipped=True, directory=folder)
 
 
 def project_module(dump, rel, *, skip=()):
@@ -150,7 +150,7 @@ def project_files(dump, *, include_form_slots=False, include_locked=False, skip=
             yield rel
 
 
-def _search_files(dump, skip, panel, scope, folder, opened, *, strict=False):
+def _search_files(dump, skip, panel, scope, folder, opened, *, strict=False, report_paths=False):
     # Narrow the walk without trusting paths from the browser or bypassing directory exclusions.
     root = dump.source_root
     if dump.external and not root.exists() and dump.path(dump.external).is_file():
@@ -167,6 +167,9 @@ def _search_files(dump, skip, panel, scope, folder, opened, *, strict=False):
     restrict = descend if folder or opened is not None else None
     for candidate in _candidates(root, set(skip), False, bool(panel), restrict, strict=strict):
         if isinstance(candidate, dict):
+            directory = candidate.pop("directory", None)
+            if directory and report_paths:
+                candidate["skipped"] = Path(directory).relative_to(dump.root).as_posix() + "/"
             yield candidate
             continue
         if panel:
@@ -204,17 +207,21 @@ def _positions(line, normalize, pattern):
         column += len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
-def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scope="", folder="", opened=None,
-                whole_word=False, drafts=None, busy=False):
-    normalize = (lambda s: s) if case_sensitive else str.casefold
-    needle = normalize(query)
+def literal_pattern(query, needle, whole_word):
     literal = re.escape(needle)
     if whole_word:
         if re.match(r"\w", query[0]):
             literal = r"(?<!\w)" + literal
         if re.match(r"\w", query[-1]):
             literal += r"(?!\w)"
-    pattern = re.compile(literal)
+    return re.compile(literal)
+
+
+def search_code(dump, query, case_sensitive, limit, skip=(), *, panel=None, scope="", folder="", opened=None,
+                whole_word=False, drafts=None, busy=False):
+    normalize = (lambda s: s) if case_sensitive else str.casefold
+    needle = normalize(query)
+    pattern = literal_pattern(query, needle, whole_word)
     matches, locked, unread = [], [], []
 
     def result(truncated):

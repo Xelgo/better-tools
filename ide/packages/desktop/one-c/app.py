@@ -59,6 +59,7 @@ import debug_measures
 import object_removal
 from module_edits import module_update
 import mcp_methods
+import mcp_search
 import object_check
 import module_slots
 import bsl_definition
@@ -1294,8 +1295,7 @@ class Handler(WebFileHandler):
                 if "projects" in body:
                     self.search_panel(body, query, limit)
                     return
-                dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
-                self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
+                self.reply(mcp_search.request(self, body))
                 return
             if self.path == '/api/methods':
                 self.reply(mcp_methods.request(self, body))

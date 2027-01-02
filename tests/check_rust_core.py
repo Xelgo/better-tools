@@ -17,6 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide/packages/desktop/one-c"))
 import bsl_service
 import mcp_methods
+import mcp_search
 import incremental
 from attribute_removal import _FOLD
 import metadata_merge as merge
@@ -235,6 +236,65 @@ def cached_module_search(root, created):
         assert (hit["startLine"], hit["endLine"]) == (2, 3)
 
 
+def paged_code_search(base):
+    root = base / "Paged"
+    rel = "Documents/Заказ/Ext/ObjectModule.bsl"
+    path = root / rel
+    path.parent.mkdir(parents=True)
+    text = ('Процедура Печать()\r    Ёж();\r\n    // ёж\n    Т = "http://ЁЖ";\r'
+            '    _ёж(); Ёж2();\n    Ёж();\rКонецПроцедуры')
+    path.write_bytes(text.encode("utf-8-sig"))
+    for hidden in (".metadata", "nested"):
+        (root / hidden).mkdir()
+        (root / hidden / "Hidden.bsl").write_bytes(path.read_bytes())
+    dump = Dump(root)
+    skip = {str(root / "nested")}
+    projects = [("Учёт", dump, skip)]
+    index = core.ModuleIndex()
+
+    def run(**params):
+        args = dict(query="ёж", contextLines=2, wholeWord=True, skipComments=True)
+        args.update(params)
+        dump.module_index = None
+        python = mcp_search.search(projects, args, lambda: None)
+        dump.module_index = index
+        rust = mcp_search.search(projects, args, lambda: None)
+        assert rust == python, (args, rust, python)
+        return rust
+
+    full = run()
+    assert full["total"] == 3 and full["nextOffset"] is None
+    rows = full["results"][0]["lines"]
+    assert [r["line"] for r in rows] == list(range(1, 8))
+    assert [(r["line"], r["method"]) for r in rows if r.get("match")] == [(i, "Печать") for i in (2, 4, 6)]
+    first = run(limit=1)
+    rest = run(offset=first["nextOffset"])
+    assert first["results"][0]["lines"] + rest["results"][0]["lines"] == rows
+    assert run(offset=3)["results"] == []
+    assert run(caseSensitive=True)["total"] == 0
+    assert run(wholeWord=False, skipComments=False, output="count") == dict(total=5, files=1)
+    assert run(moduleTypes=["manager"])["total"] == 0
+    assert run(query="Ё[жз]", regex=True, modulePath="заказ", objects=["Document.Заказ"], moduleTypes=["object"],
+               output="files", includeExtensions=True)["results"] == [dict(projectName="Учёт", modulePath=rel, count=3)]
+    # Rejecting boundaries or comments must not poison the shared literal-miss cache.
+    assert not run(query="ёж2", caseSensitive=True)["results"]
+    assert run(query="Ёж2")["total"] == 1
+    assert run(query="ёж", skipComments=False)["total"] == 4
+
+    # Native SHA-256 permits cache hits without a second Python read. Same-size edits must invalidate them.
+    args = dict(query="печать")
+    assert mcp_methods.search(dump, skip, args)["total"] == 1
+    with patch.object(mcp_methods, "Module", side_effect=AssertionError("Reparsed unchanged text")), \
+            patch.object(dump, "path", side_effect=AssertionError("Read a cached module twice")):
+        assert mcp_methods.search(dump, skip, dict(query="печ"))["total"] == 1
+    old = path.stat()
+    path.write_bytes(text.replace("Печать", "Печник").encode("utf-8-sig"))
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    changed, = mcp_methods.search(dump, skip, dict(query="печ"))["results"]
+    assert changed["name"] == "Печник"
+    assert mcp_methods.search(dump, skip, args)["total"] == 0
+
+
 def module_search(base):
     """Compare complete ordered output and progress, ignoring empty clock ticks."""
     rng = random.Random(479)
@@ -361,6 +421,8 @@ def module_search(base):
                 for i in range(width):
                     (tree / str(i)).mkdir()
                 project.module_index = core.ModuleIndex()
+                code = mcp_search.search([("Test", project, ())], dict(query="Target", output="count"), lambda: None)
+                assert code["incomplete"] and code["unread"] == ["Hidden/"] and code["total"] == 1
                 found = mcp_methods.search(project, (), dict(query="Target"))
                 assert found["incomplete"] and found["unread"] == ["Hidden/"]
                 assert found["total"] == 1 and found["results"][0]["modulePath"] == "Visible.bsl"
@@ -480,6 +542,7 @@ if __name__ == "__main__":
         created = time.monotonic()
         exercise(Path(folder))
         module_search(Path(folder))
+        paged_code_search(Path(folder))
         cached_module_search(cached, created)
     if args.inventory:
         files = compare("Inventory dump", lambda _: sources.inventory(args.inventory.resolve()))

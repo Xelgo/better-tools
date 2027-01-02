@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import re
 from time import monotonic
+from typing import NamedTuple
 from xml.etree.ElementTree import ParseError
 
 from bsl_service import EXCLUDED_DIRS, _search_files, project_module
@@ -13,7 +14,8 @@ from module_methods import ENDINGS, Module, comment_start, line_breaks, line_sta
 
 MAX_BYTES = 128 * 1024
 PAGE_SECONDS = 30
-PAGE_METHODS = 32_000
+PAGE_METHODS = 250_000
+PAGE_BYTES = 128 * 1024 * 1024  # Source bytes represented by cached headers per project.
 # Look ahead without consuming the name: a keyword in a comment can precede a real header.
 HEADER = re.compile(r"\b(?:" + "|".join(ENDINGS) + r")\b(?=\s*(?://[^\r\n]*[\r\n]\s*)*(\w+))", re.I)
 CONTEXT = {"наклиенте", "насервере", "насерверебезконтекста", "наклиентенасервере",
@@ -31,18 +33,20 @@ def tab_state(windows, address, text):
     return dict(textSha256=digest, tabs=windows.states(address, digest))
 
 
-def candidates(dump, skip, needle, unread, check):
+def candidates(dump, skip, needle, unread, check, *, partial=False):
     """Use the editor's directory and negative-match cache. One literal hit per file suffices."""
     index = getattr(dump, "module_index", None)
-    if index is None or dump.external:
-        for entry in _search_files(dump, skip, True, "", "", None, strict=True):
+    if index is None or dump.external or needle is None:
+        for entry in _search_files(dump, skip, True, "", "", None, strict=not partial, report_paths=partial):
             check()
             if isinstance(entry, str):
-                yield entry
+                yield entry, None
             elif "unavailable" in entry:
                 unread.append(entry["unavailable"])
             elif entry.get("skipped"):
-                raise ValueError(tr("Каталог проекта недоступен"))
+                if not isinstance(entry["skipped"], str):
+                    raise ValueError(tr("Каталог проекта недоступен"))
+                unread.append(entry["skipped"])
         return
 
     root = dump.source_root
@@ -57,7 +61,7 @@ def candidates(dump, skip, needle, unread, check):
                 raise ValueError(tr("Каталог проекта недоступен"))
             unread.append(rel)
         elif any(not rare or needle in line.casefold() for _, line, rare in lines):
-            paths.append(rel)
+            paths.append((rel, revision))
             # Never cache a literal hit as absent, even if it was only a call.
             return False
 
@@ -65,30 +69,44 @@ def candidates(dump, skip, needle, unread, check):
     yield from paths
 
 
-def describe(text, method, start, end):
+class Header(NamedTuple):
+    key: str
+    export: bool
+    name: str
+    kind: str
+    first: int
+    last: int
+    signature: str
+    labels: tuple
+    decorators: tuple
+
+
+def declarations(text, needle, match):
+    # A call alone is a common false positive. Parse only plausible declarations.
+    def wanted(name):
+        key = name.casefold()
+        return key == needle if match == "exact" else needle in key
+
+    if needle not in text.casefold() or not any(wanted(head[1]) for head in HEADER.finditer(text)):
+        return ()
+    # Retain only headers and borders, never body tokens, block stacks or the source.
+    return tuple(Header(method.name.casefold(), method.export, method.name, method.kind, start, end,
+                        text[method.declaration:method.signature_end], tuple(method.annotations), tuple(method.decorators))
+                 for method, start, end in Module(text).numbered())
+
+
+def describe(header):
     directives, annotations = [], []
-    for label, full in zip(method.annotations, method.decorators):
+    for label, full in zip(header.labels, header.decorators):
         group = directives if label[1:].strip().casefold() in CONTEXT else annotations
         group.append(full)
-    row = dict(name=method.name, kind=method.kind, startLine=start, endLine=end,
-               signature=text[method.declaration:method.signature_end], export=method.export)
+    row = dict(name=header.name, kind=header.kind, startLine=header.first, endLine=header.last,
+               signature=header.signature, export=header.export)
     if directives:
         row["directives"] = directives
     if annotations:
         row["annotations"] = annotations
     return row
-
-
-def matching(text, needle, match, exported):
-    def wanted(name):
-        key = name.casefold()
-        return key == needle if match == "exact" else needle in key
-
-    # The index can return just a call. Check all possible headers before parsing the whole module.
-    if needle not in text.casefold() or not any(wanted(head[1]) for head in HEADER.finditer(text)):
-        return []
-    return [(method, start, end) for method, start, end in Module(text).numbered()
-            if wanted(method.name) and (not exported or method.export)]
 
 
 def search(dump, skip, body, gone=None):
@@ -105,58 +123,63 @@ def search(dump, skip, body, gone=None):
     unread, exact, partial = [], [], []
     total = 0
     single = body.get("modulePath")
-    paths = [single] if single is not None else sorted(candidates(dump, skip, needle, unread, check))
+    paths = [(single, None)] if single is not None else sorted(candidates(dump, skip, needle, unread, check))
     support = dump.support
-    # Rewalk the project on every page. Reuse only borders for identical bytes, never paths or permissions.
     exported = bool(body.get("exportOnly"))
-    params = needle, match, exported, single
-    previous, expires, cached = getattr(dump, "_method_search", (None, 0, {}))
-    if not offset or previous != params or expires <= monotonic():
+    # Rewalk on every request. The native reader already hashes each matching file.
+    expires, cached = getattr(dump, "_method_search", (0, {}))
+    if expires <= monotonic():
         cached = {}
     current = {}
-    remaining = PAGE_METHODS
-    for rel in paths:
+    remaining, budget = PAGE_METHODS, PAGE_BYTES
+    for rel, revision in paths:
         check()
         try:
-            path = project_module(dump, rel, skip=skip) if single is not None else dump.path(rel)
-            raw = path.read_bytes()
-            text = normalized(raw.decode("utf-8-sig"))
-            revision = sha256(raw).hexdigest() if cached else None
-            matches = cached.get(revision)
-            if matches is None:
-                matches = matching(text, needle, match, exported)
-                if not matches:
+            entry = cached.get(revision) or current.get(revision)
+            if entry is None:
+                path = project_module(dump, rel, skip=skip) if single is not None else dump.path(rel)
+                raw = path.read_bytes()
+                revision = sha256(raw).hexdigest()
+                entry = cached.get(revision) or current.get(revision)
+                if entry is None:
+                    headers = declarations(normalized(raw.decode("utf-8-sig")), needle, match)
+                    if not headers:
+                        continue
+                    entry = len(raw), headers
+            cost, headers = entry
+            if revision not in current and len(headers) <= remaining and cost <= budget:
+                current[revision] = entry
+                remaining -= len(headers)
+                budget -= cost
+            for header in headers:
+                if exported and not header.export:
                     continue
-                revision = revision or sha256(raw).hexdigest()
-            if revision not in current and len(matches) <= remaining:
-                current[revision] = matches
-                remaining -= len(matches)
-            info = None
-            for method, start, end in matches:
+                if header.key == needle:
+                    group = exact
+                elif match == "contains" and needle in header.key:
+                    group = partial
+                else:
+                    continue
                 total += 1
-                group = exact if method.name.casefold() == needle else partial
-                if len(group) >= offset + limit:
-                    continue
-                if info is None:
-                    info = dict(modulePath=rel, revision=revision)
-                    if support.locked or not dump.permission(rel, support=support)[0]:
-                        info["readOnly"] = True
-                group.append(dict(**info, **describe(text, method, start, end)))
+                if len(group) < offset + limit:
+                    group.append((rel, revision, header))
         except (ValueError, OSError, ParseError):
             unread.append(rel)
-    page = (exact + partial)[offset:offset + limit]
-    more = offset + limit < total
-    dump._method_search = (params, monotonic() + PAGE_SECONDS, current) if more else (None, 0, {})
-    return search_page(page, total, offset, more, match, unread)
+    dump._method_search = monotonic() + PAGE_SECONDS, current
+    page = []
+    seen = set()
+    for rel, revision, header in (exact + partial)[offset:offset + limit]:
+        row = dict(modulePath=rel, **describe(header))
+        if rel not in seen:
+            seen.add(rel)
+            row["revision"] = revision
+            if support.locked or not dump.permission(rel, support=support)[0]:
+                row["readOnly"] = True
+        page.append(row)
+    return search_page(page, total, offset, offset + limit < total, match, unread)
 
 
 def search_page(page, total, offset, more, match, unread):
-    seen = set()
-    for row in page:
-        if row["modulePath"] in seen:
-            del row["revision"]
-            row.pop("readOnly", None)
-        seen.add(row["modulePath"])
     result = dict(results=page, total=total, truncated=more, nextOffset=offset + len(page) if more else None)
     if page:
         result["hint"] = ("Передайте в read_methods путь modulePath, имя в списке methods и revision. "

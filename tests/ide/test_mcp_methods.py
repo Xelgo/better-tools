@@ -53,6 +53,12 @@ class McpMethods(McpArea):
                 tools = {t["name"]: t for t in client.request("tools/list", {})["tools"]}
                 for name in (SEARCH, READ):
                     self.assertTrue(tools[name]["annotations"]["readOnlyHint"])
+                code = client.call("search_in_code", query="пример|комментарий", regex=True, wholeWord=True,
+                                   modulePath=COMMON, contextLines=1, skipComments=True, output="matches",
+                                   objects=["CommonModule.Общий"], moduleTypes=["common"], offset=0)
+                self.assertEqual(code["total"], 1)
+                row, = [r for r in code["results"][0]["lines"] if r.get("match")]
+                self.assertEqual((row["line"], row["method"]), (409, "Пример"))
                 hit, = client.call(SEARCH, query="пример")["results"]
                 self.assertEqual((hit["startLine"], hit["endLine"]), (409, 420))
                 batch = client.call(READ, items=[item(hit["name"], revision=hit["revision"])])
@@ -169,6 +175,17 @@ class McpMethods(McpArea):
             page, = self.call((SEARCH, dict(args, offset=1)))
         self.assertEqual((first["total"], page["total"]), (3, 2))
         self.assertEqual(page["results"][0]["name"], "ПечатьСписка")
+
+    def test_headers_survive_another_query_and_respect_both_limits(self):
+        args = dict(query="Печать", limit=1)
+        for setting, bound, calls in (("PAGE_METHODS", 3, 2), ("PAGE_METHODS", 2, 3), ("PAGE_BYTES", 1, 4)):
+            dump = app.Dump(self.main)
+            with self.subTest(setting=setting, bound=bound), patch.object(app.mcp_methods, setting, bound), \
+                    patch("mcp_methods.Module", wraps=module_methods.Module) as parse:
+                self.assertEqual(app.mcp_methods.search(dump, (), args)["total"], 3)
+                result = app.mcp_methods.search(dump, (), dict(query="печать", exportOnly=True, match="exact"))
+                self.assertEqual(result["total"], 1)
+                self.assertEqual(parse.call_count, calls)
 
     def test_page_filter_and_expiry(self):
         dump = app.Dump(self.main)

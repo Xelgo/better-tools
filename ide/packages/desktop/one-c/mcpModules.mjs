@@ -307,7 +307,7 @@ export async function moduleStructure(api, { projectName, modulePath }) {
   return { project: kind, ...(await api("methods", prefix + modulePath, { action: "outline" })) };
 }
 
-export async function searchCode(api, { projectName, ...args }) {
-  const { prefix, kind } = await findProject(api, projectName);
-  return { project: kind, ...(await api("search", prefix + "Configuration.xml", args)) };
+export async function searchCode(api, { projectName, ...args }, signal) {
+  const { prefix, kind } = findProjectByName(await api("module-projects"), projectName);
+  return { project: kind, ...(await api("search", prefix + "Configuration.xml", args, signal)) };
 }

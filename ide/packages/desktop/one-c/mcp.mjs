@@ -649,15 +649,26 @@ tool(
 registerMethodTools(tool, api, modulePath, page);
 tool(
   "search_in_code",
-  "Ищет текст в сохранённых модулях BSL одного проекта. Передайте modulePath в read_module_source с тем же projectName. При readOnly=true правила поддержки запрещают запись. Непрочитанные файлы указаны в unread.",
+  'Ищет строки в сохранённых модулях BSL. Для группировки по модулям укажите output или фильтр. Передайте nextOffset как offset. В unread указаны пропуски, readOnly запрещает запись. Примеры {"projectName":"Учёт","query":"Печать","wholeWord":true,"contextLines":2} и {"projectName":"Учёт","query":"Цена|Сумма","regex":true,"objects":["Document"],"output":"files"}.',
   {
     projectName: z.string(),
     query: z.string().min(1),
     caseSensitive: z.boolean().default(false),
     limit: page.limit,
+    offset: z.int().nonnegative().optional(),
+    regex: z.boolean().optional().describe("Выражение Python re в пределах строки, до 512 знаков."),
+    wholeWord: z.boolean().optional().describe("Слово целиком. Цифры и _ входят в имя."),
+    contextLines: z.int().min(0).max(5).optional().describe("Строки до и после совпадения."),
+    modulePath: z.string().trim().min(1).optional().describe("Путь модуля или его часть."),
+    objects: z.array(z.string().trim().min(1)).min(1).optional().describe("Виды или полные имена, например Document.Заказ."),
+    moduleTypes: z.array(z.string().trim().min(1)).min(1).optional().describe("Виды модулей, например object, manager, form, common, command."),
+    skipComments: z.boolean().optional().describe("Пропустить комментарии //, искать внутри строковых литералов."),
+    includeExtensions: z.boolean().optional().describe("Искать и в связанных расширениях конфигурации."),
+    output: z.enum(["matches", "files", "count"]).optional().describe("Строки, модули с числом строк или только итоги."),
   },
-  (args) => searchCode(api, args),
+  (args, _, { mcpReq }) => searchCode(api, args, mcpReq?.signal),
   false,
+  { readOnlyHint: true },
 );
 tool(
   "find_definition",
