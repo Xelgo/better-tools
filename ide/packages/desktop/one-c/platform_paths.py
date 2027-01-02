@@ -56,7 +56,7 @@ def roots():
         yield Path("/opt/1cv8")
 
 
-def installed():
+def installed(tool="1cv8"):
     found = {}
     for root in dict.fromkeys(roots()):
         # Linux stores binaries in the version directory, Windows in its bin subdirectory.
@@ -65,6 +65,6 @@ def installed():
             if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+", version):
                 continue
             folder = directory / "bin" if os.name == "nt" else directory
-            if available(folder / program("1cv8")):
+            if available(folder / program(tool)):
                 found.setdefault(version, folder)
     return dict(sorted(found.items(), key=lambda pair: tuple(map(int, pair[0].split("."))), reverse=True))

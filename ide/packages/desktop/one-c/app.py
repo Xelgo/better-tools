@@ -66,6 +66,7 @@ import tree_edits
 import tree_properties
 import subscriptions
 import standalone
+import configuration_validation
 import stop_rules
 from projects import Workspace, prefix, qualify
 from sources import configuration_descriptor, encode_text
@@ -1136,7 +1137,7 @@ class Handler(WebFileHandler):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
         if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/bsl-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
-                                                 '/api/mcp-proxy','/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename')
+                                                 '/api/mcp-proxy','/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename','/api/validate-stop')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -1306,6 +1307,9 @@ class Handler(WebFileHandler):
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
                 return
+            if self.path == '/api/validate-stop':
+                self.reply(self.server.validations.stop(body["validationId"]))
+                return
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))
                 return
@@ -1461,8 +1465,7 @@ class Handler(WebFileHandler):
                         if scope or dump.external or workspace.busy() or not any(
                                 p["id"]=="main" and p["kind"]=="configuration" for p in workspace.state["projects"]):
                             raise ValueError(tr("Выберите свободную основную конфигурацию"))
-                        folder = workspace.platform.version_folder(body.get("version", ""))
-                        payload = standalone.validate(folder, dump.root)
+                        payload = self.server.validations.run(workspace, dump, body)
                     elif self.path == '/api/remove-object':
                         workspace.check_removal(dump, body["path"])
                         with workspace.guard if dump.external else nullcontext():
@@ -1695,6 +1698,7 @@ class WorkspaceServer(ThreadingHTTPServer):
 
     def server_bind(self):
         self.proxy = mcp_proxy.Proxy()
+        self.validations = configuration_validation.Validations()
         self.modules = workspace_mcp.ModuleWindows()
         # HTTPServer спрашивает у DNS имя адреса 127.0.0.1. Без ответа (macOS, VPN, нет сети) запуск ждёт десятки секунд.
         TCPServer.server_bind(self)

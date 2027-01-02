@@ -592,6 +592,34 @@ class SnapshotOwner(unittest.TestCase):
             self.assertEqual(self.db.loads, [])
             write(self.root, process, metadata("BusinessProcess", "Согласование", properties="<Task>Task.Задача</Task>"))
 
+    def test_mcp_unknown_type_points_to_xml_instead_of_suggesting_full_update(self):
+        ws = self.workspace()
+        key, = self.synchronized(ws)
+        rel = "Catalogs/Товары.xml"
+        field = ('<Attribute uuid="{}"><Properties><Name>Адрес{}</Name>\n'
+                 '<Type><v8:Type>cfg:CatalogRef.Адреса</v8:Type></Type></Properties></Attribute>')
+        raw = self.database(rel).replace("<ChildObjects>", "<ChildObjects>" +
+                                         "".join(field.format(uuid4(), i) for i in range(21)))
+        write(self.root, rel, raw)
+        message = "Неизвестное имя типа - CatalogRef.Адреса"
+
+        def refuse(folder, base, common, title, flags, activity, event):
+            self.assertIn("-partial", flags)
+            raise PlatformFailure(message, message)
+
+        self.db.run = refuse
+        result = self.mcp_update(ws, action="start", confirm=True, applicationId=key)
+        self.assertEqual(result["state"], "error", result)
+        failure = result["failure"]
+        self.assertEqual(failure["stage"], "import")
+        self.assertIn(message, failure["message"])
+        self.assertNotIn("Полное обновление из проекта", result["message"])
+        self.assertEqual(failure["referenceCount"], 21)
+        self.assertEqual(len(failure["references"]), 20)
+        first = failure["references"][0]
+        self.assertEqual((first["path"], first["object"], first["property"]), (rel, "Catalog.Товары", "Type"))
+        self.assertEqual((first["element"], first["line"]), ("Адрес0", 2))
+
     def test_mcp_poll_during_final_sync(self):
         from threading import Event
         ws = self.workspace(self.outside)

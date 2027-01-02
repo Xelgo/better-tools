@@ -69,7 +69,7 @@ export function registerDatabaseTools(tool) {
   );
   tool(
     "update_database",
-    "По поручению пользователя обновить привязанную ИБ из сохранённых файлов проекта по настройкам list_projects. При нескольких базах задайте applicationId. При running опрашивайте get_database_update. При review запись остановлена, согласуйте различия с пользователем.",
+    "По поручению пользователя обновить привязанную ИБ из сохранённых файлов проекта по настройкам list_projects. При нескольких базах задайте applicationId. При running опрашивайте get_database_update. При review запись остановлена, согласуйте различия с пользователем. При неизвестном типе см. failure.references и failure.referenceCount. Для проверки модулей основной конфигурации вызовите validate_configuration с checkModules=true.",
     {
       projectName,
       projectId: z.string().min(1).optional(),

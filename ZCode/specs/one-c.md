@@ -1218,6 +1218,14 @@ MCP `check_object` проверяет сохранённые модули объ
 Отдельная команда «Администрирование → Проверка модулей…» запускает Конфигуратор с `/CheckModules`
 для основной конфигурации выбранной базы. Она не загружает исходники проекта, черновики или внешние файлы.
 
+MCP `validate_configuration` загружает только основную конфигурацию во временную файловую базу,
+применяет её, выгружает и сверяет имена и UUID. По умолчанию модули не компилируются (`moduleCheck: "notRun"`).
+При `checkModules: true` Конфигуратор той же версии проверяет модули в этой базе в режимах команды IDE.
+При ошибках MCP возвращает `isError: true`, общее число ошибок и первые 20 с модулем, строкой и текстом.
+Если проверку провести не удалось, ответ сохраняет результат загрузки и поясняет причину `notRun`.
+При неизвестном имени типа в ошибке загрузки MCP показывает число ссылок в XML проекта и первые 20 мест.
+Для отсутствующего объекта известного вида `find_usages` ищет ссылки по имени и сообщает `exists: false`.
+
 Problems is a searchable disclosure tree with filtered counts, position and rule code. Group by workspace project, metadata object and module. The default view also groups by criticality inside each project, in descending order. A toolbar switch hides this intermediate level. Nested form and command modules belong to the top-level object. The footer and Monaco continue showing unfiltered LSP severities.
 
     scoped draft or explicit scan → project LS → accepted report by qualified path

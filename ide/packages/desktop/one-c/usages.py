@@ -492,28 +492,31 @@ class Method:
 class Object:
     """References to one top-level metadata object."""
 
-    def __init__(self, dump, fqn, objects, dumps, commons):
+    def __init__(self, dump, fqn, objects, dumps, commons, *, allow_missing=False):
         if dump.external:
             raise ValueError(tr("Во внешних обработках и отчётах можно искать использования методов."))
         kind, dot, name = fqn.partition(".") if isinstance(fqn, str) else ("", "", "")
         kind = KIND_BY_NAME.get(kind.casefold().replace("ё", "е"))
-        name = objects.get((kind, name.casefold()))
-        if not name:
+        registered_name = objects.get((kind, name.casefold()))
+        self.missing = not registered_name
+        if self.missing and not (allow_missing and kind and NAME.fullmatch(name)):
             raise ValueError(tr("Объект верхнего уровня не найден. Укажите fqn вида Catalog.Имя из get_metadata_objects."))
+        name = registered_name or name
         self.kind, self.name, self.key = kind, name, name.casefold()
         self.dumps = dumps
         self.rel = object_path(kind, name)
         self.fqn = kind + "." + name
         self.unique = sum((k, self.key) in objects for k in REGISTERS) < 2
         self.ids, self.calls = set(), {}
-        try:
-            descriptor = xml(dump.path(self.rel))[0]
-            ids = [descriptor.get("uuid"), *(e.text for e in descriptor.findall("InternalInfo/GeneratedType/TypeId"))]
-            self.ids = {i.strip().lower() for i in ids if i}
-            if kind == "CommonModule" and descriptor.findtext("Properties/Global") == "true":
-                self.calls = self.global_calls(dump, dumps, commons)
-        except (OSError, ValueError, IndexError, SyntaxError):
-            pass  # A partial export may lack the descriptor, references by name are still there.
+        if not self.missing:
+            try:
+                descriptor = xml(dump.path(self.rel))[0]
+                ids = [descriptor.get("uuid"), *(e.text for e in descriptor.findall("InternalInfo/GeneratedType/TypeId"))]
+                self.ids = {i.strip().lower() for i in ids if i}
+                if kind == "CommonModule" and descriptor.findtext("Properties/Global") == "true":
+                    self.calls = self.global_calls(dump, dumps, commons)
+            except (OSError, ValueError, IndexError, SyntaxError):
+                pass  # A partial export may lack the descriptor, references by name are still there.
         self.words = [name, *sorted(self.ids), *sorted(self.calls)]
         singular, extra = "|".join(SINGULAR[kind]), TYPE_WORDS.get(kind, ())
         many = "|".join(sorted(PLURAL[kind]))
@@ -523,7 +526,7 @@ class Object:
                                 .replace("е", "[её]"), re.I)
 
     def describe(self):
-        return dict(target=self.fqn)
+        return dict(target=self.fqn, exists=False) if self.missing else dict(target=self.fqn)
 
     def own(self, rel):
         return rel == self.rel or rel.startswith(self.rel[:-4] + "/")
@@ -1251,7 +1254,8 @@ def start(workspace, body, key):
     if body.get("fqn") is not None:
         if body.get("method") is not None:
             raise ValueError("Укажите либо fqn объекта, либо modulePath и method.")
-        target = Object(main, body["fqn"], objects, [dump for dump, _, _ in dumps], commons)
+        target = Object(main, body["fqn"], objects, [dump for dump, _, _ in dumps], commons,
+                        allow_missing=body.get("allowMissing") is True and "member" not in body and "ref" not in body)
         if "member" in body:
             target = Member(main, target, body)
     else:

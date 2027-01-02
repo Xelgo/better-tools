@@ -37,18 +37,32 @@ class Execution:
 
 class DesignerBatch(Execution):
     def run(self, folder, base, common, title, flags, activity, event):
+        output = self.execute(folder, base, common, title, flags, on_return=activity.returned)
+        return [title + (" — " + output[-2500:] if output else "")]
+
+    def execute(self, folder, base, common, title, flags, *, on_return=None, timeout=None, require_log=False):
+        """Keep the full sanitized log until the caller has counted diagnostics."""
         with temporary_directory(prefix="zcode-1c-") as tmp:
             log = Path(tmp) / "designer.log"
             args = [folder / program("1cv8"), "DESIGNER", *common, "/DisableStartupDialogs",
                     "/DisableStartupMessages", *flags, "/Out", log]
-            result = reader_processes.run_batch(args, client_base=base)
-            activity.returned(result.returncode)
+            options = {"timeout": timeout} if timeout is not None else {}
+            if require_log:
+                options["capture_output"] = True
+            result = reader_processes.run_batch(args, client_base=base, **options)
+            if on_return:
+                on_return(result.returncode)
             output = log.read_text("utf-8-sig", errors="replace").strip() if log.is_file() else ""
+            if require_log and not output:
+                from standalone import command_output
+                output = command_output(result)
             output = client_auth.redact(base, output)
+            if require_log and not log.is_file() and not result.returncode:
+                raise PlatformFailure(tr("Конфигуратор не создал журнал проверки модулей."), output)
             if result.returncode:
                 check_windows_login(args, output)
                 raise PlatformFailure(tr("{title} · код {returncode}. {value}", {'title': format(title), 'returncode': format(result.returncode), 'value': output[-2500:]}), output)
-            return [title + (" — " + output[-2500:] if output else "")]
+            return output
 
 
 class IbcmdBatch(Execution):

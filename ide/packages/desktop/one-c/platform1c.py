@@ -897,10 +897,16 @@ class Platform:
                 return
             try:
                 message, details = self._diagnosed(folder, base, exc, activity)
+                if update and flags and isinstance(exc, PlatformFailure):
+                    from load_references import update_references
+                    locations = update_references(exc, update, number)
+                    if locations:
+                        details["loadReferences"] = locations
             except reader_processes.OperationStopped:
                 self.drain_builds(dict(self._cancelled(activity), process=activity.finish("cancelled")))
                 return
-            if isinstance(exc, PlatformFailure) and message == str(exc) and {"-partial", "--partial"} & set(flags):
+            if (isinstance(exc, PlatformFailure) and message == str(exc) and "loadReferences" not in details
+                    and {"-partial", "--partial"} & set(flags)):
                 message += tr("\nЕсли ошибка повторится, выберите \"Полное обновление из проекта\".")
             if activity.merged_projects:
                 completed.insert(0, tr("Выбранные изменения уже записаны в проект."))
