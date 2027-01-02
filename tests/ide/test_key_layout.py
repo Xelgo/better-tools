@@ -243,6 +243,61 @@ class KeyLayout(Browser):
             self.assertTrue(self.press(page, "Escape", "Escape", "#queryFieldSearch"))
             expect(page.locator("#queryDialog")).to_be_hidden()
 
+    def test_held_escape_in_field_expression(self):
+        for shell in (GTK, None, GTK.replace("Linux x86_64", "Win32")):
+            with self.subTest(shell=shell), self.session() as page:
+                if shell:
+                    self.native(page, shell)
+                for control in ("textarea", ".qbar:last-child button"):
+                    page.evaluate('queryEditor.openProject(projects.nodes.find(n => n.workspaceId === "main"))')
+                    expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+                    page.fill("#querySearch", DOCUMENT)
+                    page.locator("#queryCatalog .qsource").dblclick()
+                    page.locator("#queryFields").get_by_text("Номер", exact=True).dblclick()
+                    draft = page.input_value("#queryText")
+                    self.assertIn(".Номер", draft)
+                    page.click("#queryEditField")
+                    page.locator("#querySub " + control).first.focus()
+                    page.keyboard.down("Escape")
+                    expect(page.locator("#querySub")).to_be_hidden()
+                    page.keyboard.down("Escape")
+                    page.keyboard.up("Escape")
+                    expect(page.locator("#queryDialog")).to_be_visible()
+                    expect(page.locator("#queryText")).to_have_value(draft)
+                    page.keyboard.press("Escape")
+                    expect(page.locator("#queryDialog")).to_be_hidden()
+
+    def test_held_escape_after_refused_cancel(self):
+        with self.session() as page:
+            self.native(page, GTK)
+            page.evaluate("""() => {
+                const dialog = document.createElement("dialog");
+                dialog.innerHTML = "<button>Draft</button>";
+                document.body.append(dialog);
+                window.cancels = 0;
+                dialog.oncancel = e => {
+                    if (++cancels !== 1) return;
+                    e.preventDefault();
+                    ask("Discard?", {title: "Draft", yes: "OK"});
+                };
+                dialog.showModal();
+            }""")
+            page.click("dialog[open] button")
+            page.keyboard.down("Escape")
+            question = page.locator("dialog.question")
+            expect(question).to_be_visible()
+            page.keyboard.down("Escape")
+            page.keyboard.up("Escape")
+            expect(question).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(question).to_be_hidden()
+            expect(page.locator("dialog[open]")).to_have_count(1)
+            self.assertEqual(page.evaluate("cancels"), 1)
+            page.keyboard.press("Escape")
+            expect(page.locator("dialog[open]")).to_have_count(0)
+            self.assertEqual(page.evaluate("cancels"), 2)
+            self.assertFalse(self.press(page, "Escape", "Escape", repeat=True))
+
     def test_search_escape_without_fallback(self):
         with self.session() as page:
             self.window(page)

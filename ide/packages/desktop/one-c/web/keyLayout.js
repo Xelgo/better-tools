@@ -194,23 +194,19 @@ window.keyLayout = (() => {
   }
 
   // WebKit can consume Escape even in an empty search field, so the dialog gets no cancel.
-  function searchEscape(event, win, state) {
+  function searchEscape(event, win) {
     const field = event.target;
-    // Closing a nested dialog can return focus to a button in the parent.
-    if (!event.repeat) state.searchEscape = false;
-    else if (state.searchEscape && field.closest?.("dialog[open]")) return event.preventDefault();
     if (!field.matches?.("input[type=search]")) return;
     const dialog = field.closest("dialog");
     if (!dialog?.open) return;
     afterHandlers(event, win, dialog, () => {
       if (!dialog.open || field !== win.document.activeElement) return;
       event.preventDefault();
-      if (event.repeat || ignored(event)) return;
+      if (ignored(event)) return;
       if (field.value) {
         field.value = "";
         field.dispatchEvent(new win.Event("input", { bubbles: true }));
       } else {
-        state.searchEscape = true;
         if (dialog.dispatchEvent(new win.Event("cancel", { cancelable: true })) && dialog.open) dialog.close();
       }
     });
@@ -237,12 +233,20 @@ window.keyLayout = (() => {
 
   /** `panel` is the id of the detached panel that the window shows. */
   function install(win, panel) {
-    if (!webKit()) return;
+    const useWebKit = webKit();
     const mac = /Mac/.test(navigator.platform);
     const state = {};
     win.addEventListener("keydown", event => {
-      if (event.key === "Escape") return searchEscape(event, win, state);
-      if (ignored(event)) return;
+      if (event.key === "Escape") {
+        // Focus may already be back in the parent or in a new question. Stop both
+        // native cancel and handlers that close a dialog themselves (ask, module merge).
+        if (event.repeat && !ignored(event) && win.document.querySelector("dialog[open]")) {
+          event.preventDefault();
+          event.stopPropagation();
+        } else if (useWebKit) searchEscape(event, win);
+        return;
+      }
+      if (!useWebKit || ignored(event)) return;
       // Only Monaco needs the code of a Ctrl+Alt letter. Leave Alt out of the page fallback.
       if (event.altKey) {
         if (!mac && shortcut(event, mac) && letter(event.key)) correct(event, state);
