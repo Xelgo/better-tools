@@ -1,5 +1,6 @@
 // Checks of saved modules, objects and forms for MCP. It stays free of the SDK, so tests run it with Node.js alone.
 import { setTimeout as delay } from "node:timers/promises";
+import { reportWarning } from "./mcpReportDcs.mjs";
 
 const SEVERITIES = ["error", "warning", "info", "hint"];
 const MESSAGES = {
@@ -52,7 +53,8 @@ export async function findProject(api, projectName, change = false) {
 
 export async function checkObject(api, { projectName, ...args }) {
   const { prefix } = await findProject(api, projectName);
-  return api("check-object", prefix + "Configuration.xml", args);
+  const result = await api("check-object", prefix + "Configuration.xml", args);
+  return reportWarning((route, path) => api(route, prefix + path), result, args);
 }
 
 export async function checkModule(api, args) {

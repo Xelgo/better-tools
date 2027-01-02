@@ -1,7 +1,7 @@
 // Data composition schemas for MCP. The core of the schema editor makes the edits: each one replaces a range
 // of the source text, so the rest keeps its bytes. It stays free of the SDK, so tests run it with Node.js alone.
 import { addExamples, core, open, rootOf, find, ownerOf, valueOf, load } from "./mcpDcsRead.mjs";
-import { replace, together, confirm, besides, step, idOf, counterpart, failed, set } from "./mcpDcsSet.mjs";
+import { addDataParameter, replace, together, confirm, besides, step, idOf, counterpart, failed, set } from "./mcpDcsSet.mjs";
 import { lines, forget, print, missing, compare, child, childrenOf, kindOf, only } from "./mcpDcsXml.mjs";
 import { findProject } from "./mcpCheck.mjs";
 
@@ -137,6 +137,10 @@ function add(schema, entry, what, given = {}) {
     target = undefined;
   }
   const owner = entry && ownerOf(entry);
+  if (what === "param" && owner?.kind === "slist" && owner.tag === "dataParameters")
+    return addDataParameter(schema, entry, given);
+  if (what === "param" && given?.parameter !== undefined)
+    throw Error("Для параметра схемы пропустите id. Для значения в варианте укажите id списка, например variant:0/s|dataParameters.");
   const list = { selectionFolder: "selection", filterGroup: "filter" }[what] ?? what;
   const settings = ["selection", "filter", "order", "groupFields"].includes(list);
   const parentMatches = (owner?.kind === "slist" && owner.tag === list) ||
@@ -313,6 +317,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
   let schema = open(doc.schema);
   const before = new Map(queriesOf(schema).map((q) => [q.id, q.text])),
     ids = [],
+    warnings = [],
     autofill = [],
     also = [];
   operations.forEach((operation, i) => {
@@ -320,6 +325,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
       const result = apply(schema, operation);
       schema = result.schema;
       ids.push(result.id);
+      if (result.warning) warnings.push({ operation: i + 1, ...result.warning });
       if (result.also?.length) also.push({ operation: i + 1, elements: result.also });
       if (result.autofill) autofill.push(result.autofill);
     } catch (error) {
@@ -337,6 +343,7 @@ export async function editDcs(api, { projectName, fqn, revision, operations }) {
     changed: saved.revision !== doc.revision,
     ...(saved.externalBuild && { build: saved.externalBuild }),
     ids,
+    ...(warnings.length && { warnings }),
     ...(also.length && { also }),
     ...(queries.length && { queries }),
     ...(autofill.length && { autofill }),

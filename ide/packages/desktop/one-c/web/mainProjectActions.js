@@ -20,7 +20,7 @@ window.mainProjectActions = ({ modal, post, note, select, val }) => {
             tr("Загрузка проверена"),
             note(
               tr(
-                "Платформа {platform} успешно загрузила, применила и выгрузила конфигурацию. Объектов верхнего уровня — {objects}. С учётом вложенных объектов сверено имён и UUID — {total}.",
+                "Платформа {platform} успешно загрузила, применила и выгрузила конфигурацию. Объектов верхнего уровня — {objects}. С учётом вложенных объектов сверено имён и UUID — {total}. Модули не компилировались.",
                 {
                   platform: (result.platform) + "",
                   objects: (result.objects) + "", total: (result.total) + ""

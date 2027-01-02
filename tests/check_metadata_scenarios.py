@@ -530,6 +530,7 @@ def via_ui(url, cases, validate, db, version, test_validation=True):
             )
             assert not page.inner_text("#wsError"), page.inner_text("#wsError")
             assert version in page.inner_text("#wsFields")
+            assert "Модули не компилировались." in page.inner_text("#wsFields")
             page.click("#wsApply")
 
         if test_validation:

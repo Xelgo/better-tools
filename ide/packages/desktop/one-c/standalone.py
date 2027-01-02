@@ -312,21 +312,23 @@ def verify_export(expected, out):
             raise ValueError(tr("После загрузки отсутствует объект или изменился UUID — {reference}", {'reference': reference}))
 
 
-def validate(folder, root):
+def validate(folder, root, tmp):
     expected = identities(root)
-    with temporary_directory(prefix="bt-validation-") as tmp:
-        base = {"kind": "file", "folder": str(Path(tmp) / "db")}
-        run(folder, base, "infobase", "create")
-        warnings = load(folder, base, root, lambda _: None)
-        out = Path(tmp) / "out"
-        export(folder, base, out)
-        verify_export(expected, out)
-        return dict(
-            platform=build_number(folder),
-            objects=sum(k.count(".") == 1 for k in expected),
-            total=len(expected),
-            warnings=warnings,
-            imported=True,
-            applied=True,
-            exported=True,
-        )
+    base = {"kind": "file", "folder": str(Path(tmp) / "db")}
+    run(folder, base, "infobase", "create")
+    warnings = load(folder, base, root, lambda _: None)
+    out = Path(tmp) / "out"
+    export(folder, base, out)
+    verify_export(expected, out)
+    return dict(
+        platform=build_number(folder),
+        objects=sum(k.count(".") == 1 for k in expected),
+        total=len(expected),
+        warnings=warnings,
+        imported=True,
+        applied=True,
+        exported=True,
+        moduleCheck="notRun",
+        moduleCheckMessage=tr(
+            "XML загружен, применён и выгружен. Модули не компилировались. Для проверки передайте checkModules: true."),
+    ), base
