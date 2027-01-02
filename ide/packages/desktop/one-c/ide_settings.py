@@ -13,7 +13,9 @@ from storage import checked, root_key, write_json
 
 
 FORM_LOOKS = ("auto", "taxi", "light", "dark")
-CLIENTS = ("thin", "managed", "ordinary", "attach")
+DEBUG_TARGETS = {"thin": "ManagedClient", "managed": "Client", "ordinary": "Client", "attach": None}
+DEBUG_TYPES = ["ManagedClient", "ServerEmulation", "Server"]
+CLIENTS = tuple(DEBUG_TARGETS)
 AUTH = ("application", "prompt", "named")
 EDITOR_COLORS = {"background", "text", "strings", "variables", "functions", "keywords", "comments", "numbers", "debugLine"}
 SHORTCUT = re.compile(r"(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]"
@@ -208,6 +210,8 @@ def page(workspace, html, preferred=""):
     """Put the chosen theme and buttons into the page itself: a request for them would come after the first paint."""
     choice = preference(workspace)
     attributes = f'data-language="{choice}" '
+    debug = dict(types=DEBUG_TYPES, targets=DEBUG_TARGETS)
+    attributes += f'data-debug-defaults="{escape(json.dumps(debug))}" '
     if language.resolve(choice, preferred) == "en":
         html = language.english(html)
     if platform := getattr(workspace, "platform", None):

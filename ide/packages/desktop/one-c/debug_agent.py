@@ -11,6 +11,7 @@ from language import render, tr
 from projects import prefix
 
 START = tr.mark("Отладка не запущена. Вызовите debug_start или попросите пользователя нажать F5 и повторите debug_read с waitSeconds.")
+PROXY_START = tr.mark("Отладка не запущена. Попросите пользователя нажать F5 в IDE и повторите debug_read с waitSeconds.")
 RUNNING = ("Программа выполняется. Ждите остановки через debug_read с waitSeconds "
            "или попросите пользователя выполнить нужное действие в 1С.")
 GONE = "Этой остановки уже нет, программа пошла дальше. Получите новую через debug_read."
@@ -86,9 +87,10 @@ def request(workspace, body, launch=None):
     else:
         session = current(workspace, deadline if overview else 0)
     if not session:
+        hint = tr(PROXY_START if body.get("sharedAdapter") else START)
         if overview:
-            return dict(connected=False, next=START)
-        raise ValueError(START)
+            return dict(connected=False, next=hint)
+        raise ValueError(hint)
     if prefix(body["project"]) not in session.modules.roots:
         raise ValueError("Отладка идёт в другом проекте. Проверьте projectName, база отладки: " + session.application)
     if action == "control":
@@ -96,12 +98,14 @@ def request(workspace, body, launch=None):
     if not overview:
         return inspect(workspace, session, body)
     error = session.wait_stop(set(), deadline - monotonic(), body.get("owner"))
-    result = state(workspace, session, targets=True, error=error)
+    result = state(workspace, session, targets=True, error=error, shared=body.get("sharedAdapter"))
     if launch and launch.session is session and launch.owner == body.get("owner"):
         if not result["connected"]:
             return launch.stop()
         result.update(operationId=launch.id, state="stopped" if result["stops"] else "running",
                       message=launch.result["message"], applicationId=launch.app["id"])
+        if "warning" in launch.result:
+            result["warning"] = launch.result["warning"]
         if "updateSkipped" in launch.result:
             result["updateSkipped"] = launch.result["updateSkipped"]
     return result
@@ -143,10 +147,10 @@ def place(workspace, session, frames, index):
     return result
 
 
-def state(workspace, session, known=(), targets=False, *, error=None):
+def state(workspace, session, known=(), targets=False, *, error=None, shared=False):
     with session.lock:
         if not session.active():
-            return dict(connected=False, next=START)
+            return dict(connected=False, next=tr(PROXY_START if shared else START))
         found = dict(session.targets)
         connected = set(session.connected)
         paused = [(uid, dict(stop)) for uid, stop in session.stops.items()]
@@ -207,7 +211,7 @@ def control(workspace, session, body, deadline):
             error = session.wait_stop(known, deadline - monotonic(), body.get("owner"))
         finally:
             session.quiet.discard(uid)
-    return state(workspace, session, known, error=error)
+    return state(workspace, session, known, error=error, shared=body.get("sharedAdapter"))
 
 
 def inspect(workspace, session, body):

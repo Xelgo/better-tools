@@ -1,16 +1,21 @@
-"""One MCP launch in the IDE window. The open start response belongs to its stdio adapter."""
+"""One MCP launch in the workspace. The open start response belongs to its stdio adapter."""
 
 import json
 from contextlib import suppress
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from urllib.parse import unquote
 from uuid import uuid4
 
 import breakpoints
 import client_auth
 import debug_agent
 import debug_measures
+import ide_settings
+import server_database
+import stop_rules
+from base_sessions import designer_busy, lock_error
 from language import tr
 from storage import root_key
 from workspace_mcp import allowed, settings_db
@@ -24,7 +29,7 @@ def permission(workspace):
 
 
 def no_window():
-    return tr("Откройте рабочую область в IDE и повторите debug_start. Окно проверяет несохранённые изменения и выбирает профиль F5.")
+    return tr("Окно IDE не ответило. Проверьте подключение и повторите debug_start.")
 
 
 def changed():
@@ -37,6 +42,50 @@ def available(workspace):
         raise ValueError(tr("Отладка уже запущена. Проверьте сеанс через debug_read."))
     if workspace.busy() or any(p.review for p in workspace.platforms()):
         raise ValueError(tr("База занята. Дождитесь завершения операции в IDE и повторите debug_start."))
+
+
+def has_drafts(workspace, projects):
+    """A language server can retain editor buffers after its page has gone away."""
+    for key in projects:
+        dump = workspace.dumps.get(key)
+        server = workspace.languages.get(dump)
+        if not server:
+            continue
+        root = (server.external_root or dump.root).as_uri() + "/"
+        for uri, (_, text) in server.versions.copy().items():
+            if uri.startswith(root):
+                try:
+                    saved = dump.path(unquote(uri[len(root):])).read_text("utf-8-sig")
+                except (OSError, ValueError):
+                    return True
+                if text.replace("\r\n", "\n") != saved:
+                    return True
+        with server.callers.lock:
+            if any(value != server.callers.saved.get(path) for path, value in server.callers.drafts.items()):
+                return True
+    return False
+
+
+def saved_points(workspace):
+    """A later window resumes without calling tracker.begin(). Keep the lines in the base for it."""
+    rows, texts, taken, changes = [], {}, set(), []
+    for point in breakpoints.read(workspace):
+        path = point["path"]
+        if path not in texts:
+            try:
+                texts[path] = debug_agent.source(workspace, path)
+            except (OSError, ValueError):
+                texts[path] = []
+        line = breakpoints.located(texts[path], point)
+        if (path, line) in taken:
+            line = 0
+        if line:
+            taken.add((path, line))
+            rows.append(dict(id=point["id"], path=path, line=line, condition=point["condition"], enabled=point["enabled"]))
+        changes.append(dict(id=point["id"], base=line))
+    if changes:
+        breakpoints.apply(workspace, changes, breakpoints.AGENT)
+    return rows
 
 
 class Launch:
@@ -79,8 +128,32 @@ class Launch:
         self.result = dict(state="starting", operationId=self.id, applicationId=key, connected=False,
                            next="debug_read", message=tr("Ожидание ответа окна IDE"))
         self.window = self.windows.debug(app=app, operationId=self.id, revision=self.revision, skipUpdate=self.skip_update)
-        if not self.window:
+        if self.window is False:
             raise ValueError(no_window())
+        if self.window is None:
+            self.result["message"] = tr("Подготовка проверки перед отладкой")
+            if has_drafts(ws, self.app["updates"]):
+                self.result["warning"] = tr("В службе IDE могли остаться черновики BSL. Для отладки используются сохранённые файлы.")
+
+    def saved_command(self):
+        if not self.windows.can_run_headless():
+            raise ValueError(tr("Окно IDE открылось во время запуска. Повторите debug_start для проверки черновиков."))
+        if not self.chain:
+            saved = ide_settings.load(self.workspace)
+            index = saved.get("lastLaunched", saved["selected"])
+            self.profile = saved["profiles"][index] if saved["profiles"] else None
+            base = self.app["base"]
+            if base["kind"] == "server" and not server_database.held(base) and not (self.profile or {}).get("url"):
+                raise ValueError(tr("Укажите сервер отладки в конфигурации запуска."))
+            if (self.profile or {}).get("client") != "attach":
+                return dict(command="debugCheck")
+        types = ide_settings.DEBUG_TYPES.copy()
+        target = ide_settings.DEBUG_TARGETS[(self.profile or {}).get("client", "thin")]
+        if target and target not in types:
+            types.append(target)
+        settings = dict(stop_rules.load(self.workspace), types=types, users=[], measure=False,
+                        points=saved_points(self.workspace))
+        return dict(command="debug", profile=self.profile, debugSettings=settings)
 
     def check_owner(self, body):
         if (self.owner, self.project, self.id) != (body.get("owner"), body["project"], body.get("operationId")):
@@ -105,9 +178,12 @@ class Launch:
             if self.done.is_set():
                 return self.result
             worker = self.workspace.platform
-            if not self.ready.is_set() and self.chain == worker.chain_id and worker.busy() and worker.active:
-                with suppress(ValueError):  # The check may already have committed its result.
-                    worker.stop_operation(worker.active.token)
+            if not self.ready.is_set() and self.chain and self.chain == worker.chain_id and worker.busy():
+                if self.window is None and worker.question:
+                    worker.answer_sessions(worker.question.data["token"], "cancel")
+                elif worker.active:
+                    with suppress(ValueError):  # The check may already have committed its result.
+                        worker.stop_operation(worker.active.token)
             if not self.session:
                 self.finish("ended")
                 return self.result
@@ -136,34 +212,45 @@ class Launch:
         elif job["state"] == "running":
             self.deadline = monotonic() + 30
             self.result = dict(self.result, state="checking", message=job["message"])
+        elif self.window is None and (job["state"] == "question" or job.get("sessions")):
+            if worker.question:
+                worker.answer_sessions(worker.question.data["token"], "cancel")
+            self.finish("error", tr("База занята. Дождитесь завершения сеансов и повторите debug_start."))
         elif job["state"] != "done" or "debugReason" not in job:
-            self.finish("error", job.get("platformDetails") or job.get("message") or changed())
+            message = job.get("platformDetails") or job.get("message") or changed()
+            if self.window is None and (lock_error(message) or designer_busy(message)):
+                message += "\n" + tr("База занята. Дождитесь завершения сеансов и повторите debug_start.")
+            self.finish("error", message)
         elif job["debugReason"] and not self.skip_update:
             self.finish("updateRequired", job["debugReason"], "update_database")
         elif job["debugReason"]:
             # The base runs older code: the agent must know that the lines may differ.
             self.result = dict(self.result, updateSkipped=job["debugReason"])
 
-    def submit(self, body):
-        """Only the initiating window continues the check. Revalidate under the normal writer and workspace locks."""
+    def submit(self, body=None):
+        """Only the initiating window or the headless watcher can continue its own check."""
         ws = self.workspace
         with ws.writer, ws.guard:
-            if self.done.is_set() or self.ready.is_set() or body["operationId"] != self.id:
+            if self.ready.is_set() or (body is None) != (self.window is None):
+                raise ValueError(changed())
+            if body is not None and body["operationId"] != self.id:
                 raise ValueError(changed())
             self.check_progress()
             if self.done.is_set():
                 return {}
-            if body.get("error"):
+            if body and body.get("error"):
                 self.finish("error", body["error"])
                 return {}
-            command = body["command"]
-            if command == "points":
+            if body and body["command"] == "points":
                 return breakpoints.news(ws, body["seen"])
             try:
                 permission(ws)
                 available(ws)
-                if body["revision"] != self.revision or self.window not in self.windows.windows:
+                if body is None:
+                    body = self.saved_command()
+                elif body["revision"] != self.revision or self.window not in self.windows.windows:
                     raise ValueError(changed())
+                command = body["command"]
                 request = dict(op="run", id=self.app["id"], revision=self.revision, command=command)
                 if command == "debugCheck" and not self.chain:
                     result = ws.change(request)
@@ -185,6 +272,23 @@ class Launch:
                 self.finish("error", str(exc))
                 raise ValueError(self.result["error"]) from None
 
+    def advance(self):
+        with self.workspace.guard:
+            self.check_progress()
+            if self.ready.is_set():
+                return
+            if self.window is not None:
+                if self.window not in self.windows.windows or monotonic() >= self.deadline:
+                    self.finish("error", no_window())
+                return
+            if self.chain and self.workspace.platform.busy():
+                return
+        # Acquire the writer before the guard, just like a window submission.
+        try:
+            self.submit()
+        except ValueError as exc:
+            self.finish("error", str(exc))
+
     def watch(self, handler):
         try:
             handler.start_stream()
@@ -196,10 +300,7 @@ class Launch:
                     if not self.session.active():
                         break
                 else:
-                    with self.workspace.guard:
-                        self.check_progress()
-                        if not self.ready.is_set() and (self.window not in self.windows.windows or monotonic() >= self.deadline):
-                            self.finish("error", no_window())
+                    self.advance()
         finally:
             self.stop()
 
