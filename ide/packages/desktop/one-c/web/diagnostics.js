@@ -387,11 +387,11 @@ window.bslDiagnostics = (() => {
     if (entry?.model === model) void entry.detach();
   }
 
-  async function checkDisk(job, path, owner) {
+  async function checkDisk(job, path, owner, scanId) {
     diskQueue.delete(path);
     const request = { owner };
     diskRequests.set(path, request);
-    const reply = await bslContext.rpc({ action: "checkFile", path });
+    const reply = await bslContext.rpc({ action: "checkFile", path, scanId });
     if (diskRequests.get(path) !== request) return;
     diskRequests.delete(path);
     if (checked.get(path) !== job || live.has(path)) return;
@@ -431,7 +431,7 @@ window.bslDiagnostics = (() => {
       progress.textContent = tr("Поиск модулей · {label}", { label: (root.label) + "" });
       const state = await bslContext.ensureStarted(path);
       if (job.stop) break;
-      const { paths } =
+      const { paths, scanId } =
         state === "ready" ? await bslContext.rpc({ action: "projectFiles", path }) : {};
       if (job.stop) break;
       if (!paths) {
@@ -452,7 +452,7 @@ window.bslDiagnostics = (() => {
         if (entry) {
           await check(entry, true);
           if (entry.failed) job.failed++;
-        } else await checkDisk(job, file);
+        } else await checkDisk(job, file, undefined, scanId);
         job.done++;
         if (!job.stop)
           progress.textContent = tr("{label} · Проверка {done} из {total}", { label: (root.label) + "", done: (job.done) + "", total: (job.total) + "" });

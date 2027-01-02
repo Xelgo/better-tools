@@ -106,6 +106,7 @@ class Dependencies:
         self.dump, self.files = dump, files
         self.drafts = {}
         self.saved = {}
+        self.panel_before = {}
         self.live = CallIndex()
         self.checked = CallIndex()
         self.baseline = {}
@@ -121,6 +122,7 @@ class Dependencies:
         with self.disk_lock:
             if reset:
                 self.disk = None
+                self.panel_before.clear()
                 with self.lock:
                     self.baseline.clear()
                     self.saved = {p: s for p, s in self.saved.items() if p in self.drafts}
@@ -191,7 +193,7 @@ class Dependencies:
             with self.lock:
                 self.saved.setdefault(path, self.baseline.get(path, signature))
 
-    def dependents(self, path):
+    def dependents(self, path, *, background=False):
         descriptor = DESCRIPTOR.fullmatch(path)
         file = self.dump.path(path)
         with self.disk_lock:
@@ -212,6 +214,11 @@ class Dependencies:
                     self.disk.add(path, text)
                 with self.lock:
                     previous = self.saved.get(path, self.baseline.get(path))
+                # A headless refresh must not consume the panel's next file notification.
+                if background:
+                    self.panel_before.setdefault(path, previous)
+                else:
+                    previous = self.panel_before.get(path, previous)
                 names = changed_names(self.dump, path, previous or {}, current)
                 if previous is None:
                     if common := COMMON.fullmatch(path):
@@ -220,6 +227,8 @@ class Dependencies:
                     with self.lock:
                         hits = self._open(path, names, discarded=True)
                         self.saved[path] = current
+                        if not background:
+                            self.panel_before.pop(path, None)
                         return hits
             if names:
                 self._build()
@@ -234,6 +243,8 @@ class Dependencies:
                     hits.update(self._open(path, names))
                 if not descriptor:
                     self.saved[path] = current
+                    if not background:
+                        self.panel_before.pop(path, None)
         # Client/server availability can also change the checks of the module itself.
         if descriptor and source.is_file():
             hits.add(module)

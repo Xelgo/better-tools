@@ -1365,7 +1365,10 @@ class Handler(WebFileHandler):
                     language=workspace.language(dump, refresh=refresh)
                     if body.get('action')!='close':
                         language.status()
-                    result=language.assist(body)
+                    if body.get("action") == "projectProblems":
+                        result = language.problems.request(body, workspace.nested(dump))
+                    else:
+                        result=language.assist(body)
                     if body.get("action") == "checkFile" and body.get("saved"):
                         digest = result.pop("textHash", None)
                         if not digest and self.server.modules.windows:

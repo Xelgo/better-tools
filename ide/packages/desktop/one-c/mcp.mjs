@@ -6,7 +6,7 @@ import { api, workspaceId } from "./mcpReader.mjs";
 import { isAbsolute } from "node:path";
 import { applyBatch, briefProperties, change, dataType, metadataDetails, origin, resolve } from "./mcpMetadata.mjs";
 import { randomUUID } from "node:crypto";
-import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
+import { checkModule, checkObject, findProject, projectProblems } from "./mcpCheck.mjs";
 import { createExternalReportDcs, editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
@@ -571,6 +571,26 @@ tool(
   },
   (args) => editMethod(api, args),
   false,
+);
+tool(
+  "get_project_problems",
+  'Замечания BSL из панели "Проблемы" по конфигурации, расширению или внешнему объекту. При starting или running повторите вызов. Только state=checked означает, что проверены все доступные модули. Смотрите checkedModules и uncheckedModules. При stale или failed проверка неполна. Итоги total, bySeverity и byCode учитывают фильтры. В diagnostics для повторов указаны lines с парами [строка, колонка]. source=saved означает сохранённый текст, draft — черновик со скрытым сообщением. Для следующей страницы передайте snapshot, offset=nextOffset и те же фильтры. При state=snapshot данные относятся к моменту первой страницы. При expired начните заново без snapshot. Для проверки одного файла на диске используйте check_module.',
+  {
+    projectName: z.string(),
+    objects: z.array(z.string().trim().min(1)).max(100).optional()
+      .describe("Виды или полные имена, например Document и Catalog.Товары, как в search_in_code."),
+    modulePath: z.string().min(1).optional().describe("Часть пути внутри проекта без учёта регистра."),
+    severity: z.enum(["error", "warning", "info", "hint"]).optional(),
+    code: z.string().min(1).optional().describe("Точный код правила."),
+    important: z.boolean().optional().describe("Ошибки, предупреждения и info о возможных ошибках компиляции."),
+    text: z.string().min(1).max(512).optional().describe("Часть сообщения без учёта регистра."),
+    summaryOnly: z.boolean().optional().describe("Только итоги без строк."),
+    snapshot: z.string().min(1).optional(),
+    ...page,
+  },
+  (args) => projectProblems(api, args),
+  false,
+  { readOnlyHint: true },
 );
 tool(
   "check_module",

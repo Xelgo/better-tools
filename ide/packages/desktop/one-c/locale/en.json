@@ -2464,6 +2464,7 @@
   "Проверка конфигурации": "Check configuration",
   "Проверка модулей": "Check modules",
   "Проверка модулей уже выполняется.": "A module check is already in progress.",
+  "Проверка отключена правилами поддержки": "Support rules disable checks",
   "Проверка перед отладкой": "Pre-debug check",
   "Проверка правил поддержки": "Checking support rules",
   "Проверка правописания при вводе текста": "Check spelling as you type",

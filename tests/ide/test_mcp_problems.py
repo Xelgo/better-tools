@@ -1,0 +1,285 @@
+"""Whole-project BSL reports through the MCP schema, reader and panel protocol."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import sys
+from threading import Event
+from unittest.mock import patch
+
+from test_mcp_edit_source import configuration, remark
+from test_mcp_modules import COMMON, EMPTY, OUTER, PURPOSE, McpArea, app, bsl_service, descriptor, method, write
+from projects import prefix
+from bsl_problems import Report, Snapshot, pack
+
+TOOL = "get_project_problems"
+MAIN = "Учёт"
+
+
+def finish(server):
+    with server.problems.lock:
+        worker = server.problems.worker
+    if worker:
+        worker.join(15)
+        if worker.is_alive():
+            raise AssertionError("The scan has not finished")
+
+
+class Problems(McpArea):
+    def setUp(self):
+        super().setUp()
+        self.root = self.folder / MAIN
+        configuration(self.root)
+        write(self.root, COMMON, method("Показать"))
+        write(self.root, EMPTY, "// Каталог")
+        self.attach("configuration", self.root)
+        self.server = self.ws.language(self.ws.resolve(COMMON)[0])
+        self.server.state, self.server.diagnostics, self.server.pull = "ready", True, True
+        self.enterContext(patch.object(self.server, "_send"))
+        self.rows = {COMMON: [remark(5, "Style", 4), remark(4, "Style", 3), remark(1, "ParseError", 3),
+                              remark(3, "Warning"), remark(2, "Warning")],
+                     EMPTY: [remark(1, "Fatal", 1)]}
+        self.diagnose = self.enterContext(patch.object(
+            self.server, "_collect_diagnostics", side_effect=lambda uri, rel, *_: dict(items=self.rows[rel])))
+
+    def query(self, **args):
+        return self.ask(TOOL, MAIN, **args)
+
+    def start(self):
+        result = self.query()
+        self.assertEqual(result["state"], "running", result)
+        self.assertNotIn("total", result)
+        finish(self.server)
+
+    def test_filters_grouping_and_profile(self):
+        self.start()
+        all_rows = self.query()
+        self.assertEqual((all_rows["state"], all_rows["total"], all_rows["checkedModules"],
+                          all_rows["uncheckedModules"]), ("checked", 6, 2, 0))
+        self.assertEqual(all_rows["bySeverity"], dict(error=1, warning=2, info=2, hint=1))
+        selected = self.query(objects=["CommonModule.Общий"], modulePath="общий/EXT", severity="warning",
+                              code="Warning", text="РИМ")
+        self.assertEqual(selected["byCode"], {"Warning": 2})
+        self.assertEqual(selected["diagnostics"], [dict(modulePath=COMMON, source="saved", severity="warning",
+                          code="Warning", message="Пример", lines=[[2, 1], [3, 1]])])
+        for options, count in [(dict(objects=["Catalog"]), 1), (dict(modulePath="objectmodule"), 1),
+                               (dict(text="Нет"), 0), (dict(code="Other"), 0), (dict(severity="hint"), 1)]:
+            self.assertEqual(self.query(**options)["total"], count)
+        summary = self.query(important=True, summaryOnly=True)
+        self.assertNotIn("diagnostics", summary)
+        self.assertEqual(summary["byCode"], {"ParseError": 1, "Warning": 2, "Fatal": 1})
+        self.assertEqual(self.diagnose.call_count, 2)
+        self.assertTrue(self.server.update_local_rules({}, {"ParseError": 1}))
+        self.start()
+        self.assertEqual(self.query(code="ParseError")["bySeverity"]["error"], 1)
+
+    def test_pages_survive_disk_and_agent_writes(self):
+        self.start()
+        first = self.query(limit=2)
+        self.assertEqual((first["shown"], first["nextOffset"]), (2, 2))
+        self.assertEqual([row["code"] for row in first["diagnostics"]], ["Fatal", "ParseError"])
+        self.diagnose.reset_mock()
+        write(self.root, EMPTY, "// Исправлено")
+        self.rows[EMPTY] = []
+        self.start()
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [EMPTY])
+        self.assertEqual(self.query()["total"], 5)
+        second = self.query(snapshot=first["snapshot"], offset=first["nextOffset"], limit=2)
+        self.assertEqual(second["state"], "snapshot")
+        self.assertEqual(second["diagnostics"][0]["lines"], [[2, 1], [3, 1]])
+        self.assertEqual(second["nextOffset"], 4)
+        self.diagnose.reset_mock()
+        revision = self.ask("read_module_source", MAIN, modulePath=COMMON)["revision"]
+        saved = self.ask("write_module_source", MAIN, modulePath=COMMON, revision=revision,
+                         source=method("Показать", "    // Исправлено\n"))
+        self.assertNotEqual(saved["revision"], revision)
+        self.rows[COMMON] = []
+        self.start()
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [COMMON])
+        self.assertEqual(self.query()["total"], 0)
+        third = self.query(snapshot=first["snapshot"], offset=second["nextOffset"])
+        self.assertEqual([row["line"] for row in third["diagnostics"]], [4, 5])
+        self.assertIsNone(third["nextOffset"])
+        self.assertEqual(self.query(offset=1)["state"], "expired")
+        self.assertEqual(self.query(snapshot=first["snapshot"], offset=2, important=True)["state"], "expired")
+
+    def test_block_boundary_and_size(self):
+        self.rows[COMMON] = [remark(i, "Warning", message="Ж" * 2300) for i in range(1, 261)]
+        self.start()
+        first = self.query(code="Warning", limit=1000)
+        self.assertLess(len(json.dumps(first, ensure_ascii=False)), 20000)
+        self.assertTrue(first["diagnostics"][0]["truncated"])
+        self.assertEqual(first["nextOffset"], first["shown"])
+        self.assertGreater(first["shown"], 1)
+        for offset, lines in ((127, [[128, 1], [129, 1]]), (128, [[129, 1], [130, 1]])):
+            page = self.query(snapshot=first["snapshot"], code="Warning", offset=offset, limit=2)
+            self.assertEqual(page["diagnostics"][0]["lines"], lines)
+
+    def test_large_inventory_shares_blocks(self):
+        blocks = tuple(pack([remark(i, "Warning") for i in range(1, 41)], False))
+        report = Report((), "saved", blocks, 1, "")
+        reports = {f"{i:05}.bsl": report for i in range(10000)}
+        snapshot = Snapshot(self.server.dump, reports, {})
+        self.assertEqual(len(snapshot.blocks), 10000)
+        self.assertTrue(all(chunk is blocks[0] for _, _, chunk in snapshot.blocks))
+        page = snapshot.page(dict(offset=399999), "test", "snapshot")
+        self.assertEqual((page["total"], page["shown"], page["nextOffset"]), (400000, 1, None))
+        self.assertEqual(page["diagnostics"][0]["modulePath"], "09999.bsl")
+
+    def hold(self, path):
+        entered, release = Event(), Event()
+
+        def collect(uri, rel, *_):
+            if rel == path:
+                entered.set()
+                self.assertTrue(release.wait(15))
+            return dict(items=self.rows[rel])
+
+        self.diagnose.side_effect = collect
+        return entered, release
+
+    def test_two_agents_and_panel_join_one_scan(self):
+        entered, release = self.hold(COMMON)
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(lambda _: self.query(), range(2)))
+            self.assertEqual([r["state"] for r in results], ["running", "running"])
+            self.assertTrue(entered.wait(5))
+            progress = self.query()
+            self.assertEqual((progress["checkedModules"], progress["uncheckedModules"]), (1, 1))
+            panel = self.server.assist(dict(action="projectFiles"))
+            first = self.server.assist(dict(action="checkFile", path=EMPTY, scanId=panel["scanId"]))
+            self.assertEqual(first["items"], self.rows[EMPTY])
+        finally:
+            release.set()
+        finish(self.server)
+        last = self.server.assist(dict(action="checkFile", path=COMMON, scanId=panel["scanId"]))
+        self.assertEqual(len(last["items"]), 5)
+        self.assertEqual(self.query()["total"], 6)
+        self.assertEqual(self.diagnose.call_count, 2)
+        # A separate explicit check from the panel must still run.
+        again = self.server.assist(dict(action="projectFiles"))
+        self.server.assist(dict(action="checkFile", path=EMPTY, scanId=again["scanId"]))
+        self.assertEqual(self.diagnose.call_count, 3)
+
+    def test_panel_first_and_edit_during_analysis(self):
+        entered, release = self.hold(EMPTY)
+        with ThreadPoolExecutor(1) as pool:
+            panel = pool.submit(self.server.assist, dict(action="checkFile", path=EMPTY))
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self.query()["state"], "running")
+            finally:
+                release.set()
+            self.assertEqual(panel.result()["items"], self.rows[EMPTY])
+        finish(self.server)
+        self.assertEqual(self.query()["total"], 6)
+        self.assertEqual(self.diagnose.call_count, 2)
+        entered, release = self.hold(COMMON)
+        write(self.root, COMMON, method("Показать", "    // Первое изменение\n"))
+        try:
+            self.assertEqual(self.query()["state"], "running")
+            self.assertTrue(entered.wait(5))
+            write(self.root, COMMON, method("Показать", "    // Следующее изменение\n"))
+        finally:
+            release.set()
+        finish(self.server)
+        stale = self.query()
+        self.assertEqual((stale["state"], stale["staleCount"], stale["staleModules"]), ("stale", 1, [COMMON]))
+        self.assertNotIn("total", stale)
+
+    def test_draft_and_preview(self):
+        self.start()
+        text = "// Закрытый черновик"
+        self.rows[COMMON] = [remark(1, "ParseError", 1, message=text)]
+        self.server.assist(dict(action="diagnostic", path=COMMON, text=text, track=True))
+        self.server.assist(dict(action="diagnostic", path=COMMON, text="// Подмена", preview=True))
+        data = self.query(modulePath=COMMON)
+        row, = data["diagnostics"]
+        self.assertEqual((data["draftModules"], row["source"], row["message"]), (1, "draft", None))
+        self.assertNotIn(text, json.dumps(data, ensure_ascii=False))
+        self.assertEqual(self.query(text="Закрытый")["total"], 0)
+        self.assertEqual(self.server.versions[(self.root / COMMON).as_uri()][1], text)
+        self.server.assist(dict(action="close", path=COMMON, track=True))
+        self.rows[COMMON] = [remark(1, "Warning")]
+        self.start()
+        self.assertEqual(self.query(modulePath=COMMON)["diagnostics"][0]["source"], "saved")
+
+    def test_failure_is_not_a_clean_result(self):
+        self.diagnose.side_effect = TimeoutError("private")
+        self.start()
+        answer = self.query()
+        self.assertEqual((answer["state"], answer["checkedModules"], answer["uncheckedModules"]), ("failed", 0, 2))
+        self.assertNotIn("private", str(answer))
+        self.assertNotIn("total", answer)
+        for state in ("missing", "failed", "cancelled"):
+            self.server.state = state
+            self.assertEqual(self.query()["state"], state)
+
+    def test_changed_interface_reaches_both_consumers(self):
+        write(self.root, EMPTY, "Общий.Показать();")
+        self.start()
+        self.diagnose.reset_mock()
+        write(self.root, COMMON, method("Показать", "    // Только тело\n"))
+        self.start()
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [COMMON])
+        write(self.root, COMMON, method("Другое"))
+        self.diagnose.reset_mock()
+        self.start()
+        self.assertEqual([c.args[1] for c in self.diagnose.call_args_list], [COMMON, EMPTY])
+        self.assertEqual(self.server.assist(dict(action="dependents", path=COMMON))["paths"], [EMPTY])
+
+
+class Projects(McpArea):
+    def test_unavailable_analyzer(self):
+        root = self.folder / MAIN
+        configuration(root)
+        write(root, COMMON, "// Модуль")
+        self.attach("configuration", root)
+        server = self.ws.language(self.ws.resolve(COMMON)[0])
+        server.status()
+        self.assertTrue(server.problems.started.wait(5))
+        answer = self.ask(TOOL, MAIN)
+        self.assertEqual(answer["state"], "missing")
+        self.assertIn("ONEC_NO_LSP", answer["reason"])
+        self.assertNotIn("total", answer)
+
+    def test_extension_and_external_with_analyzer(self):
+        self.enterContext(patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=sys.executable))
+        fake = Path(__file__).with_name("fake_analyzer.py")
+        self.enterContext(patch.object(bsl_service, "command",
+                                       lambda exe: [str(exe), "-X", "utf8", str(fake), str(self.folder)]))
+        root = self.folder / MAIN
+        configuration(root)
+        self.attach("configuration", root)
+        extra = root / "Дополнение"
+        configuration(extra, PURPOSE)
+        write(extra, COMMON, "// ОШИБКА")
+        extension = self.attach("extension", extra, owner="main")
+        outer = root / "Обработки"
+        write(outer, OUTER, "// ВНИМАНИЕ")
+        write(outer, "Обмен.xml", descriptor("ExternalDataProcessor", "Обмен"))
+        external = self.attach("external", outer / "Обмен.xml", owner="main")
+        for key, project, code in (("main", MAIN, None), (extension, extra.name, "ОШИБКА"),
+                                   (external, "Обмен", "ВНИМАНИЕ")):
+            data = self.ask(TOOL, project)
+            self.assertIn(data["state"], ("starting", "running"))
+            finish(self.ws.language(self.ws.resolve(prefix(key) + "Configuration.xml")[0]))
+            result = self.ask(TOOL, project)
+            self.assertEqual(result["state"], "checked", result)
+            self.assertEqual(result["byCode"], {code: 1} if code else {})
+
+    def test_direct_open(self):
+        root = self.folder / "Прямая"
+        configuration(root)
+        write(root, COMMON, "// Модуль")
+        write(root, ".metadata/BetterTools/cache.bsl", "// Служебный файл")
+        with patch.object(bsl_service.LanguageServer, "_send"):
+            server = bsl_service.LanguageServer(app.Dump(root))
+            self.addCleanup(server.close)
+            server.state, server.diagnostics, server.pull = "ready", True, True
+            with patch.object(server, "_collect_diagnostics", return_value=dict(items=[])):
+                self.assertEqual(server.problems.request({}, set())["state"], "running")
+                finish(server)
+                data = server.problems.request({}, set())
+                self.assertEqual((data["state"], data["checkedModules"], data["total"]), ("checked", 1, 0))

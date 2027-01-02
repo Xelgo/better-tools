@@ -14,6 +14,7 @@ import time
 from bsl_help import extracted, help_cache, package, startup_cache
 from bsl_dependencies import Dependencies
 from bsl_documents import Documents
+from bsl_problems import ProjectProblems
 from bsl_install import AnalyzerInstall, BslActivity, VERSION
 from storage import (checked, runtime, in_workspace, is_removal_name, temporary_directory, process_env,
                      temp_parent, workspace_service_dirs)
@@ -393,6 +394,7 @@ class LanguageServer(Documents):
         self.activity = None
         self.dump = dump
         self.callers = Dependencies(dump, lambda: project_files(dump, skip=nested))
+        self.problems = ProjectProblems(self)
         self.analyzer_host = analyzer_host
         self.dependencies = dependencies
         self.base_dump = self.configuration_dump(dump) or (dependencies[0].base_dump if dependencies else None)
@@ -440,6 +442,7 @@ class LanguageServer(Documents):
         self.disabled = frozenset(code for code, enabled in rules.items() if not enabled)
         self.rules = rules
         self.severity = severity or {}
+        self.problems.reset()
         return True
 
     def _startup_status(self):
@@ -701,6 +704,8 @@ class LanguageServer(Documents):
                         self.activity.finish("done", tr("BSL Analyzer {version} готов", {'version': self.version}))
         except (OSError, ValueError, RuntimeError, AttributeError) as exc:
             self._start_failed(exc)
+        finally:
+            self.problems.started.set()
 
     def _start_failed(self, exc):
         reason = error_text(exc) or tr.shared("Истекло время ожидания ответа BSL Analyzer.")

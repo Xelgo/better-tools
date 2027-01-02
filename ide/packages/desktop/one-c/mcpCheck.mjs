@@ -166,6 +166,15 @@ function important(row) {
     (row.severity === "info" && COMPILE.has(row.code));
 }
 
+export async function projectProblems(api, { projectName, ...filters }) {
+  const { prefix, kind } = findProjectByName(await api("module-projects"), projectName);
+  const result = await api("bsl", prefix + "Configuration.xml", {
+    action: "projectProblems", ...filters, ...(filters.important && { compileCodes: [...COMPILE] }),
+  });
+  if (result.diagnostics) result.diagnostics = grouped(result.diagnostics);
+  return { project: kind, projectName, ...result };
+}
+
 function priority(row, baseline) {
   const rank = row.severity === "error" ? 0 : COMPILE.has(row.code) ? 1 : 2;
   if (row.new) return rank;

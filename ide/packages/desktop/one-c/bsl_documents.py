@@ -379,7 +379,7 @@ class Documents:
             else:
                 self._sync(uri, draft)
 
-    def assist(self, body):
+    def assist(self, body, *, background=False):
         action = body['action']
         if action == 'status':
             return self.status()
@@ -394,17 +394,19 @@ class Documents:
             from bsl_service import project_files
             if body.get('rebuild') and not self.skip_checks:
                 self.callers._build(reset=True)
-            return dict(paths=[] if self.skip_checks else sorted(project_files(self.dump)))
+            return dict(scanId=self.problems.panel_scan(), paths=[] if self.skip_checks else sorted(project_files(self.dump)))
         path = self.dump.path(body['path'])
         if action == 'dependents' and (path.suffix.lower() == '.bsl' or DESCRIPTOR.fullmatch(body['path'])):
             if self.skip_checks or not self.diagnostics:
                 return dict(paths=[])
-            if self.external_root:
+            if self.external_root and not background:
                 self._refresh_external()
-            elif not self.skip_analyzer:
+            elif not self.external_root and not self.skip_analyzer:
                 self._send(method='workspace/didChangeWatchedFiles', params=dict(
                     changes=[dict(uri=path.as_uri(), type=2 if path.is_file() else 3)]))
-            return dict(paths=self.callers.dependents(body['path']))
+            paths = self.callers.dependents(body['path'], background=background)
+            self.problems.invalidate(paths)
+            return dict(paths=paths)
         if (action not in ('completion','signatureHelp','hover','documentHighlight','close','diagnostic','checkFile')
                 or path.suffix.lower() != '.bsl'):
             raise ValueError(tr('Неверный запрос редактора'))
@@ -421,7 +423,7 @@ class Documents:
             lock = self.documents.setdefault(uri, threading.Lock())
         if action == 'checkFile' and body.get('saved') and 'checkDeadline' in body:
             return self._check_write(body, uri, path, lock)
-        if self.external_root and action in ('close','checkFile'):
+        if self.external_root and not background and action in ('close','checkFile'):
             self._refresh_external()
         if (action == 'diagnostic' or action == 'checkFile' and not body.get('saved')) and not self.dump.permission(
                 path.relative_to(self.dump.root))[0]:
@@ -431,14 +433,17 @@ class Documents:
         with lock, self._buffers(editor=action != "checkFile"), self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
+                self.problems.invalidate([body['path']])
                 if body.get('track'):
                     text = path.read_text('utf-8-sig') if path.is_file() else ''
-                    return dict(paths=self.callers.close(body['path'], text))
+                    paths = self.callers.close(body['path'], text)
+                    self.problems.invalidate(paths)
+                    return dict(paths=paths)
                 self.callers.close(body['path'])
                 return {}
             if action == 'checkFile':
                 if not body.get('saved'):
-                    return self._check_file(uri, body['path'], path)
+                    return self.problems.disk(uri, body, path, background)
                 if not path.is_file():
                     raise ValueError(tr('У модуля ещё нет файла, проверять нечего'))
                 try:
@@ -449,6 +454,8 @@ class Documents:
             if not isinstance(text,str):
                 raise ValueError(tr('Неверный текст модуля'))
             if action == 'diagnostic':
+                if not preview:
+                    ticket = self.problems.begin(body['path'], path)
                 if not self.skip_analyzer:
                     # In push mode an unchanged buffer otherwise reuses the previous report,
                     # even when the called module has a different public interface.
@@ -456,6 +463,9 @@ class Documents:
                 result = self._diagnose(uri, body['path'], text)
                 if not preview and body.get('track'):
                     result['paths'] = self.callers.draft(body['path'], text, body.get('initial'))
+                    self.problems.invalidate(result['paths'])
+                if not preview:
+                    self.problems.publish(ticket, result, text=text)
                 return result
             line, char = body['line'], body['character']
             if not all(isinstance(n,int) and n>=0 for n in (line,char)):
