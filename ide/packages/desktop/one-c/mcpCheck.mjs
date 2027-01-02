@@ -166,16 +166,15 @@ function important(row) {
     (row.severity === "info" && COMPILE.has(row.code));
 }
 
-function priority(row) {
-  if (row.new && row.severity === "error") return 0;
-  if (row.new) return COMPILE.has(row.code) ? 1 : 2;
-  if (row.severity === "error") return 3;
-  if (COMPILE.has(row.code)) return 4;
-  return row.changed ? 5 : 6;
+function priority(row, baseline) {
+  const rank = row.severity === "error" ? 0 : COMPILE.has(row.code) ? 1 : 2;
+  if (row.new) return rank;
+  // Without a comparison an error outside the edit might be new.
+  return (baseline && row.changed ? 3 : 6) + rank;
 }
 
-function byPriority(a, b) {
-  return priority(a) - priority(b) || Number(!!b.changed) - Number(!!a.changed) || byPosition(a, b);
+function byPriority(a, b, baseline = false) {
+  return priority(a, baseline) - priority(b, baseline) || Number(!!b.changed) - Number(!!a.changed) || byPosition(a, b);
 }
 
 // Count occurrences, but measure the serialized groups.
@@ -196,11 +195,14 @@ function bounded(rows, format) {
 function writeReport(rows, baseline, changesKnown) {
   const candidates = rows.filter(row => row.changed || row.new || row.severity === "error" ||
     !changesKnown || (!baseline && important(row)));
-  const selected = bounded(candidates.sort(byPriority), grouped);
+  const selected = bounded(candidates.sort((a, b) => byPriority(a, b, baseline)), grouped);
   const hidden = rows.length - selected.length;
-  const hiddenNew = candidates.slice(selected.length).filter(row => row.new).length;
+  const omitted = candidates.slice(selected.length);
+  const hiddenNew = omitted.filter(row => row.new).length;
+  const hiddenChanged = omitted.filter(row => row.changed).length;
   return {
-    baseline, ...(!changesKnown && { changesKnown }), ...(hiddenNew && { hiddenNew }),
+    baseline, ...(!changesKnown && { changesKnown }),
+    ...(hiddenNew && { hiddenNew }), ...(hiddenChanged && { hiddenChanged }),
     total: rows.length, shown: selected.length, hidden, hiddenBySeverity: counts(rows, selected),
     diagnostics: grouped(selected),
     ...((hidden || selected.some(row => row.truncated)) && { hint: FULL_LIST }),
