@@ -102,6 +102,8 @@ def request(workspace, body, launch=None):
             return launch.stop()
         result.update(operationId=launch.id, state="stopped" if result["stops"] else "running",
                       message=launch.result["message"], applicationId=launch.app["id"])
+        if "warning" in launch.result:
+            result["warning"] = launch.result["warning"]
     return result
 
 

@@ -43,8 +43,9 @@ window.debugTools = (() => {
     ]),
     steps = { dbgContinue: "Continue", dbgStep: "Step", dbgIn: "StepIn", dbgOut: "StepOut", dbgCursor: "RunToCursor" };
   const pointButtons = [...document.querySelectorAll("[data-points-command]")];
+  const defaults = JSON.parse(document.documentElement.dataset.debugDefaults);
   let settings = {
-    types: ["ManagedClient", "ServerEmulation", "Server"],
+    types: defaults.types,
     users: [],
     errors: false, // Stop at every exception.
     filters: [], // Or at the messages with one of these fragments.
@@ -716,8 +717,8 @@ window.debugTools = (() => {
 
   function quickOptions(profile) {
     const types = new Set(settings.types);
-    if (profile?.client !== "attach")
-      types.add(["managed", "ordinary"].includes(profile?.client) ? "Client" : "ManagedClient");
+    const targetType = defaults.targets[profile?.client ?? "thin"];
+    if (targetType) types.add(targetType);
     return { profile, debugSettings: { ...settings, types: [...types], points: wirePoints(), measure: false } };
   }
 

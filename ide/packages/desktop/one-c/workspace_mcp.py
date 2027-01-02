@@ -84,8 +84,10 @@ class ModuleWindows:
         # Only one window may submit the F5 commands for a given launch.
         with self.lock:
             window = next(iter(self.windows), None)
-            if window and self._send(window, topic="event: debug\n", **request):
-                return window
+            if window is None:
+                return None
+            # A failed delivery must not bypass the draft check in an open window.
+            return window if self._send(window, topic="event: debug\n", **request) else False
 
     def states(self, path, digest):
         replies = {}
