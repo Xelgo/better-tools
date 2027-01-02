@@ -181,17 +181,23 @@ class Look(starter.Window):
     def test_debug_permission(self):
         self.list(AREAS)
         option = self.page.get_by_label("Разрешить агентам MCP запускать отладку")
+        sessions = self.page.get_by_label("Разрешить агентам MCP завершать сеансы при обновлении базы")
         for enabled in (False, True):
             self.page.click("#settings")
             self.reply(self.request("readSettings"), settings=dict(
-                hashThreads=16, enabled=True, port=4100, mcpPermissions=dict(debugStart=enabled)))
+                hashThreads=16, enabled=True, port=4100,
+                mcpPermissions=dict(debugStart=enabled, terminateSessions=not enabled)))
             self.assertEqual(option.is_checked(), enabled)
+            self.assertEqual(sessions.is_checked(), not enabled)
             option.click()
+            sessions.click()
             self.page.click("#save")
-            self.assertEqual(self.page.evaluate("sent[0].data.mcpPermissions"), dict(debugStart=not enabled))
+            self.assertEqual(self.page.evaluate("sent[0].data.mcpPermissions"),
+                             dict(debugStart=not enabled, terminateSessions=enabled))
             self.reply(self.request("settings"), entries=AREAS, info=INFO)
         self.page.click("#create")
         expect(option).not_to_be_checked()
+        expect(sessions).not_to_be_checked()
 
     def check_area(self):
         self.list(AREAS)

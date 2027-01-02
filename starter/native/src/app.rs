@@ -544,6 +544,7 @@ impl App {
                 let mut options = areas::Options::parse(&args)?;
                 options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
                 options.debug_start = d["mcpPermissions"]["debugStart"].as_bool();
+                options.terminate_sessions = d["mcpPermissions"]["terminateSessions"].as_bool();
                 areas::create(&self.cat.home, &dir, &options)?;
                 folders.record(&dir);
                 self.cat.add(&dir, version)?;
@@ -573,6 +574,8 @@ impl App {
                         ])?;
                         options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
                         options.debug_start = d["mcpPermissions"]["debugStart"].as_bool();
+                        options.terminate_sessions =
+                            d["mcpPermissions"]["terminateSessions"].as_bool();
                         areas::settings(&self.cat.home, path, &options)?;
                         let mut next = self.cat.entries.clone();
                         next[index]["name"] = json!(name);
@@ -752,17 +755,26 @@ mod tests {
         let saved = read("readSettings", json!({"path":root}));
         assert_eq!(saved["designerPasswordInArgs"], false);
         assert_eq!(saved["mcpPermissions"]["debugStart"], false);
+        assert_eq!(saved["mcpPermissions"]["terminateSessions"], false);
         assert_eq!(
             (&saved["hashThreads"], &saved["enabled"]),
             (&json!(4), &json!(true))
         );
         let port = saved["port"].to_string();
         let form = json!({"path":root,"name":"Имя","port":port,"hashThreads":"5","enabled":false,
-                          "designerPasswordInArgs":true,"mcpPermissions":{"debugStart":true}});
+                          "designerPasswordInArgs":true,"mcpPermissions":{"debugStart":true,"terminateSessions":true}});
+        read("settings", form.clone());
+        assert_eq!(
+            read("readSettings", json!({"path":root}))["mcpPermissions"]["terminateSessions"],
+            true
+        );
+        let mut form = form;
+        form["mcpPermissions"]["terminateSessions"] = json!(false);
         read("settings", form);
         let changed = read("readSettings", json!({"path":root}));
         assert_eq!(changed["designerPasswordInArgs"], true);
         assert_eq!(changed["mcpPermissions"]["debugStart"], true);
+        assert_eq!(changed["mcpPermissions"]["terminateSessions"], false);
         assert_eq!(changed["port"], saved["port"]);
         assert_eq!(
             (&changed["hashThreads"], &changed["enabled"]),

@@ -257,6 +257,7 @@
   "Рабочие области и проекты сохранятся.": "Workspaces and projects will be kept.",
   "Развернуть": "Zoom",
   "Размер файла не совпадает с выпуском. Переместите файл из папки установки и повторите попытку.": "The file size differs from the release. Move the file out of the installation folder and try again.",
+  "Разрешить агентам MCP завершать сеансы при обновлении базы": "Allow MCP agents to end sessions during infobase updates",
   "Разрешить агентам MCP запускать отладку": "Allow MCP agents to start debugging",
   "Распаковываем Python…": "Extracting Python…",
   "Свернуть": "Minimize",

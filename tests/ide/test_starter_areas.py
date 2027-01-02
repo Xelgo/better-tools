@@ -202,7 +202,8 @@ class StarterAreas(contract.Native):
                 root = self.parent / name
                 state = self.call(writer, "create", self.root / f"link{number}" / name)
                 self.assertEqual(state, dict(workspacePath=str(root), port=state["port"], enabled=True, hashThreads=16,
-                                             designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False)))
+                                             designerPasswordInArgs=False,
+                                             mcpPermissions=dict(debugStart=False, terminateSessions=False)))
                 self.assertTrue(root.is_dir())
                 with socket.create_server(("127.0.0.1", 0)) as other:
                     port = other.getsockname()[1]
@@ -245,14 +246,16 @@ class StarterAreas(contract.Native):
         for writer, reader in (SIDES, reversed(SIDES)):
             root = self.parent / writer
             self.assertTrue(self.call(writer, "create", root, "--designer-password-in-args")["designerPasswordInArgs"])
-            self.query("INSERT INTO mcp_permissions VALUES (?, 'debugStart', 1), (?, 'other', 1)",
-                       root_key(root), root_key(root))
-            self.assertTrue(self.call(reader, "settings", root)["mcpPermissions"]["debugStart"])
-            self.assertFalse(self.call(reader, "settings", self.parent)["mcpPermissions"]["debugStart"])
+            self.query("INSERT INTO mcp_permissions VALUES (?, 'debugStart', 1), (?, 'other', 1), "
+                       "(?, 'terminateSessions', 1)", root_key(root), root_key(root), root_key(root))
+            self.assertEqual(self.call(reader, "settings", root)["mcpPermissions"],
+                             dict(debugStart=True, terminateSessions=True))
+            off = dict(debugStart=False, terminateSessions=False)
+            self.assertEqual(self.call(reader, "settings", self.parent)["mcpPermissions"], off)
             root.rmdir()
             created = self.call(reader, "create", root)
             self.assertFalse(created["designerPasswordInArgs"])
-            self.assertFalse(created["mcpPermissions"]["debugStart"])
+            self.assertEqual(created["mcpPermissions"], off)
             self.assertEqual(self.query("SELECT action FROM mcp_permissions WHERE workspace = ? AND action = 'other'",
                                         root_key(root)), [])
 
@@ -331,7 +334,7 @@ class StarterAreas(contract.Native):
             self.query("UPDATE settings SET port = 18741, enabled = 0")
             self.assertEqual(self.call(side, "settings", self.area),
                              dict(workspacePath=str(self.area), port=18741, enabled=False, hashThreads=16,
-                                  designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False)))
+                                  designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False, terminateSessions=False)))
             self.query("DROP TABLE settings")
             self.query("UPDATE hash_settings SET threads = 5")
             self.query("INSERT INTO persistent_connections VALUES (?)", key)

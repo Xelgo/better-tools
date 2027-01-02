@@ -341,6 +341,6 @@ def settings(root, port=None, enabled=None, *, hash_threads=None, designer_passw
                 in_args = designer_password_in_args
                 db.execute("INSERT INTO designer_password_args VALUES (?)" if in_args else
                            "DELETE FROM designer_password_args WHERE workspace = ?", (key,))
-        permissions = dict(debugStart=allowed(db, key, "debugStart"))
+        permissions = {action: allowed(db, key, action) for action in ("debugStart", "terminateSessions")}
     return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads, designerPasswordInArgs=in_args,
                 mcpPermissions=permissions)

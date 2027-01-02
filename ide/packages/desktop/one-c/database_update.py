@@ -3,10 +3,12 @@
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
+from base_sessions import active_sessions, designer_busy, lock_error, reports_sessions
 from infobase_sync import database_address
 from language import tr
 from process_log import timings
-from storage import checked
+from storage import checked, root_key
+from workspace_mcp import allowed, settings_db
 from uuid import uuid4
 
 
@@ -107,11 +109,55 @@ def precheck(root, paths):
     return problems
 
 
-def status(platform, body):
+def termination_allowed(ws):
+    with settings_db(ws.home) as db:
+        return allowed(db, root_key(ws.state["workspacePath"]), "terminateSessions")
+
+
+def permission_hint():
+    return tr('В стартере откройте настройки рабочей области и включите "Разрешить агентам MCP завершать сеансы при обновлении базы".')
+
+
+def check_debug_client(ws, base):
+    # F7 stops its client before writing. MCP must leave it to its owner.
+    debug = ws.platform.debug_session
+    if debug and database_address(debug.base) == database_address(base) and (
+            debug.can_terminate() or (debug.agent or debug.mcp_owned) and debug.active()):
+        raise ValueError(tr("Обновление закроет клиент отладки. Завершите свой запуск через debug_stop или попросите пользователя закрыть клиент в IDE."))
+
+
+def session_status(ws, job, result):
+    data = job.get("sessions", {})
+    if job["state"] == "error":
+        output = job.get("platformDetails") or job["message"]
+        rows = data.get("rows", result["summary"].pop("blockedSessions", None))
+        if rows is None:
+            if not (lock_error(output) or designer_busy(output) or reports_sessions(output)):
+                return
+            rows = active_sessions(output)
+        result.update(reason="activeSessions", sessions=dict(rows=rows, canTerminate=False),
+                      next=tr("Сохраните изменения и закройте клиенты 1С и Конфигуратор этой базы. Повторите update_database."))
+        return
+    terminate = data["decision"] == "terminate"
+    sessions = dict(rows=data["rows"], canTerminate=terminate)
+    result.update(reviewToken=data["token"], reason="activeSessions", sessions=sessions)
+    if not terminate:
+        result["next"] = tr("Сохраните изменения и закройте клиенты 1С этой базы. Вызовите resolve_database_update с decision=retry или cancel.")
+        return
+    sessions["scope"] = "base" if data["kind"] == "server" else "listed"
+    sessions["allowed"] = termination_allowed(ws)
+    result["warning"] = tr("Сеансы могут включать отладку другого агента. Несохранённые изменения могут быть потеряны.")
+    if sessions["scope"] == "base":
+        result["warning"] += " " + tr("1С может отключить и тех, кто подключится к базе после показа списка, включая Конфигуратор.")
+    result["next"] = (tr("Вызовите resolve_database_update с decision=terminate или cancel.")
+                      if sessions["allowed"] else permission_hint() + " " + tr("Для отмены вызовите resolve_database_update с decision=cancel."))
+
+
+def status(ws, platform, body):
     job = platform.progress
     process = job.get("process", {})
     result = dict(platform.update_ticket, state=job["state"], message=job["message"],
-                  summary=process.get("databaseUpdate", {"stage": "preparing", "moduleCheck": "notRun"}),
+                  summary=process.get("databaseUpdate", {"stage": "preparing", "moduleCheck": "notRun"}).copy(),
                   **timings(process))
     if job["state"] == "error":
         result["failure"] = dict(stage=result["summary"]["stage"], message=job["message"])
@@ -120,8 +166,8 @@ def status(platform, body):
             result["failure"]["details"] = job["platformDetails"]
     if job["state"] == "review":
         result.update(page(platform.review, body))
-    if job["state"] == "question":
-        result.update(reviewToken=job["sessions"]["token"], reason="activeSessions")
+    if job["state"] in ("question", "error"):
+        session_status(ws, job, result)
     return result
 
 
@@ -162,11 +208,7 @@ def database_update(ws, body):
         if body.get("confirm") is not True:
             raise ValueError("Подтвердите обновление привязанной базы.")
         project, app = binding(ws.state, body)
-        # The IDE closes its debug client before the first write. Update consent cannot authorize that for MCP.
-        debug = ws.platform.debug_session
-        if debug and database_address(debug.base) == database_address(app["base"]) and (
-                debug.can_terminate() or debug.agent and debug.active()):
-            raise ValueError(tr("Обновление закроет клиент отладки. Завершите свой запуск через debug_stop или попросите пользователя закрыть клиент в IDE."))
+        check_debug_client(ws, app["base"])
         result = ws.change(
             {
                 "op": "run",
@@ -186,7 +228,7 @@ def database_update(ws, body):
             "applicationId": app["id"],
             "application": app["base"]["name"],
         }
-        return status(platform, body)
+        return status(ws, platform, body)
 
     platform = next((p for p in ws.platforms() if p.update_ticket and
                      p.update_ticket["operationId"] == body.get("operationId")), None)
@@ -194,16 +236,16 @@ def database_update(ws, body):
         raise ValueError("Операция устарела или относится к другому проекту.")
     ticket = platform.update_ticket
     if action == "status":
-        return status(platform, body)
+        return status(ws, platform, body)
     token = body.get("reviewToken")
     decision = body.get("decision")
-    if (
-        platform.progress["state"] == "question"
-        and action == "resolve"
-        and decision == "cancel"
-    ):
-        platform.answer_sessions(token, "cancel")
-        return status(platform, body)
+    if platform.progress["state"] == "question" and action == "resolve":
+        if decision == "terminate":
+            if not termination_allowed(ws):
+                raise ValueError(permission_hint())
+            check_debug_client(ws, platform.sync_app["base"])
+        platform.answer_sessions(token, decision)
+        return status(ws, platform, body)
     if (
         platform.progress["state"] != "review"
         or not token
@@ -255,4 +297,4 @@ def database_update(ws, body):
         }
     )
     platform.update_ticket = dict(ticket, operationId=uuid4().hex)
-    return status(platform, body)
+    return status(ws, platform, body)

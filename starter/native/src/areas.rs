@@ -27,6 +27,7 @@ pub struct Options {
     threads: Option<i64>,
     pub designer_password_in_args: Option<bool>,
     pub debug_start: Option<bool>,
+    pub terminate_sessions: Option<bool>,
 }
 impl Options {
     /// The arguments of workspace.py.
@@ -380,21 +381,28 @@ fn save(home: &Path, root: &Path, options: &Options, create: bool) -> Result<Val
         if create {
             db.execute("DELETE FROM mcp_permissions WHERE workspace = ?", [&key])?;
         }
-        if let Some(allowed) = options.debug_start {
-            db.execute(
-                "INSERT INTO mcp_permissions (workspace, action, allowed) VALUES (?, 'debugStart', ?) \
-                 ON CONFLICT(workspace, action) DO UPDATE SET allowed=excluded.allowed",
-                (&key, allowed),
+        let mut permissions = json!({});
+        for (action, value) in [
+            ("debugStart", options.debug_start),
+            ("terminateSessions", options.terminate_sessions),
+        ] {
+            if let Some(allowed) = value {
+                db.execute(
+                    "INSERT INTO mcp_permissions (workspace, action, allowed) VALUES (?, ?, ?) \
+                     ON CONFLICT(workspace, action) DO UPDATE SET allowed=excluded.allowed",
+                    (&key, action, allowed),
+                )?;
+            }
+            let allowed: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mcp_permissions WHERE workspace = ? AND action = ? AND allowed = 1)",
+                (&key, action),
+                |row| row.get(0),
             )?;
+            permissions[action] = json!(allowed);
         }
-        let debug: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM mcp_permissions WHERE workspace = ? AND action = 'debugStart' AND allowed = 1)",
-            [&key],
-            |row| row.get(0),
-        )?;
         Ok(
             json!({"workspacePath":root.to_string_lossy(),"port":port,"enabled":enabled,
-            "hashThreads":threads,"designerPasswordInArgs":requested,"mcpPermissions":{"debugStart":debug}}),
+            "hashThreads":threads,"designerPasswordInArgs":requested,"mcpPermissions":permissions}),
         )
     })
 }

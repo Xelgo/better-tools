@@ -6,6 +6,7 @@ import subprocess
 import threading
 from uuid import UUID, uuid4
 
+import client_auth
 import ibcmd_auth
 import reader_processes
 from platform_paths import build_number, program
@@ -80,6 +81,14 @@ def unique_id(entries, key):
     return ids[0]
 
 
+def safe_text(base, text):
+    try:
+        text = client_auth.redact(base, text)
+    except (ValueError, OSError):
+        return tr("Не удалось прочитать сохранённый пароль 1С. Введите его заново.")
+    return re.sub(r'(?im)(?:\b(?:password|пароль|pwd)"?\s*[:=]|(?:^|\s)/P\s+).*', " […]", text)
+
+
 def cluster_sessions(folder, base, activity=None, *, for_apply=False):
     host, _, port = base["server"].partition(":")
     endpoint = host + ":1545"
@@ -89,7 +98,13 @@ def cluster_sessions(folder, base, activity=None, *, for_apply=False):
     bases = records(rac(folder, endpoint, "infobase", "summary", "list", option, activity=activity))
     db = unique_id((r for r in bases if r.get("name", "").casefold() == base["ref"].casefold()), "infobase")
     output = rac(folder, endpoint, "session", "list", option, "--infobase=" + db, activity=activity)
-    return server_rows(output, db, for_apply=for_apply)
+    rows = server_rows(output, db, for_apply=for_apply)
+    if rows is not None:
+        return safe_text(base, "\n".join(rows)).splitlines()
+    if activity and activity.database_update:
+        # Designer blocks forced apply. Keep the list for the MCP error, without a question token.
+        activity.database_update["blockedSessions"] = safe_text(base, "\n".join(server_rows(output, db))).splitlines()
+    return None
 
 
 def server_rows(output, database=None, *, for_apply=False):
@@ -148,6 +163,10 @@ def autonomous_sessions(agent, activity):
                if item.get("session") and item.get("app-id", "").casefold() in {"1cv8c", "webclient"}}
     # Сам агент виден как Designer. Отсутствие HTTP-клиентов ещё не означает, что других сеансов нет.
     alone = not output.strip() or (len(entries) == 1 and entries[0].get("app-id", "").casefold() == "designer")
+    if activity.database_update:
+        activity.database_update.pop("blockedSessions", None)
+        if not alone and not clients:
+            activity.database_update["blockedSessions"] = safe_text(agent.base, "\n".join(server_rows(output))).splitlines()
     return clients, alone
 
 
@@ -198,17 +217,22 @@ def active_sessions(message):
 
 def diagnose(folder, base, failure, activity, for_apply=False):
     """None denotes no session question. A file lock may have an explicit report without details."""
-    message = str(failure)
-    if designer_busy(failure.output):
+    message = safe_text(base, str(failure))
+    output = failure.output
+    if designer_busy(output):
+        if activity.database_update:
+            activity.database_update["blockedSessions"] = active_sessions(safe_text(base, output))
         return tr("Не удалось открыть базу на конфигурирование.\n{message}", {'message': message}), None
-    locked = lock_error(failure.output)
-    reported = reports_sessions(failure.output)
+    locked = lock_error(output)
+    reported = reports_sessions(output)
     if for_apply and not locked and not reported:
         return message, None
-    rows = active_sessions(failure.output)
+    rows = active_sessions(safe_text(base, output))
     if rows or (for_apply and base["kind"] == "file" and reported):
         return message, rows
     if not locked:
+        if reported and activity.database_update:
+            activity.database_update["blockedSessions"] = []
         return message, None
     if base["kind"] == "server":
         activity.close_step("question" if for_apply else "error")
@@ -218,7 +242,9 @@ def diagnose(folder, base, failure, activity, for_apply=False):
             if rows is None:
                 return tr("Не удалось открыть базу на конфигурирование.\n{message}", {'message': message}), None
         except (ValueError, OSError) as error:
-            message += tr("\nСписок сеансов недоступен. {str}", {'str': (str(error))})
+            message += tr("\nСписок сеансов недоступен. {str}", {'str': safe_text(base, str(error))})
     elif base.get("useStandalone"):
         message = tr("Не удалось открыть базу на конфигурирование через ibcmd.\n{message}", {'message': message})
+    if not rows and activity.database_update:
+        activity.database_update.setdefault("blockedSessions", [])
     return message, rows or None

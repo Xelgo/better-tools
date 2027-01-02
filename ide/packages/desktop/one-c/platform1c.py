@@ -683,7 +683,7 @@ class Platform:
             autonomous_apply_sessions,
             autonomous_http_sessions,
             autonomous_session_command,
-            diagnose,
+            diagnose, safe_text,
             supports_termination,
         )
         from process_log import PlatformFailure, command_name
@@ -705,7 +705,7 @@ class Platform:
                 if execution.ibsrv and exc.reason in {"canceled", "cancel"}:
                     # 旧版本遇到 HTTP 会话时会直接取消应用，需从同一 ibsrv 读取会话。
                     activity.close_step("question")
-                    message = str(exc)
+                    message = safe_text(base, str(exc))
                     pending = update.pending_file(target) if target is not None else None
                     try:
                         http_sessions, retried = autonomous_apply_sessions(session, activity, pending)
@@ -716,7 +716,7 @@ class Platform:
                     if retried:
                         action = tr("{title} · Повторное применение", {'title': title})
                         continue
-                    rows = list(http_sessions.values()) or None
+                    rows = safe_text(base, "\n".join(http_sessions.values())).splitlines() or None
                 else:
                     message, rows = diagnose(folder, base, exc, activity, for_apply=True)
                 if rows is None:
@@ -839,7 +839,7 @@ class Platform:
                 activity.done += 1
                 if not plan:
                     completed.append(tr("Нет изменений. Загрузка не требуется."))
-                elif self.before_update:
+                elif self.before_update and not tracking:
                     self.before_update(base, activity)
             with publish(folder, base, activity) if publish else nullcontext() as attach:
                 for number, (title, flags) in enumerate(plan):

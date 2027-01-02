@@ -855,6 +855,8 @@ function openEditor(create) {
   $("#mcpEnabled").checked = create || savedSettings.enabled;
   $("#mcpDebugLabel").textContent = tr("Разрешить агентам MCP запускать отладку");
   $("#mcpDebugStart").checked = !create && savedSettings.mcpPermissions?.debugStart === true;
+  $("#mcpSessionsLabel").textContent = tr("Разрешить агентам MCP завершать сеансы при обновлении базы");
+  $("#mcpTerminateSessions").checked = !create && savedSettings.mcpPermissions?.terminateSessions === true;
   $("#mcpPort").value = create ? "" : savedSettings.port;
   updateMcp();
   $("#location").hidden = !create;
@@ -922,7 +924,10 @@ $("form").onsubmit = (event) => {
     designerPasswordInArgs: $("#designerPasswordInArgs").checked,
     port: $("#mcpPort").value,
     enabled: $("#mcpEnabled").checked,
-    mcpPermissions: { debugStart: $("#mcpDebugStart").checked },
+    mcpPermissions: {
+      debugStart: $("#mcpDebugStart").checked,
+      terminateSessions: $("#mcpTerminateSessions").checked,
+    },
   });
 };
 $("#confirm").onclick = async (event) => {
