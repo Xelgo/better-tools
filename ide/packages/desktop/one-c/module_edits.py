@@ -3,6 +3,7 @@
 from base64 import b64encode
 from bisect import bisect_right
 import codecs
+from collections import Counter
 from difflib import get_close_matches
 from itertools import pairwise
 import json
@@ -21,13 +22,82 @@ def module_update(raw, body):
             raise ValueError("Передайте edits отдельно от других изменений модуля.")
         return Fragments(raw).apply(body["edits"])
     if "method" in body:
-        updated, lines = edit(raw, body["method"])
-        return updated, {"method": lines}
+        blocks = []
+        updated, lines = edit(raw, body["method"], line_map=blocks)
+        return updated, {"method": lines, "lineMap": blocks,
+                         "changedLines": changed_bitmap(blocks, line_breaks(updated.decode("utf-8-sig")) + 1)}
     text = body.get("text")
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError(tr("Некорректный текст модуля"))
     # 新建空模块没有可继承的换行符，首次写入和平台导出都使用 CRLF。
-    return encode_text(raw, text, empty_eol="\r\n", keep_lines=True), {}
+    updated = encode_text(raw, text, empty_eol="\r\n", keep_lines=True)
+    details = {"changedLines": changed_lines(raw, text)} if body.get("trackChanges") is True else {}
+    return updated, details
+
+
+def matching_lines(before, after):
+    """Yield unchanged blocks (old start, new start, length), counting from zero."""
+    first, stop = 0, min(len(before), len(after))
+    while first < stop and before[first] == after[first]:
+        first += 1
+    if first == len(before) == len(after):
+        yield 0, 0, first
+        return
+    tail = 0
+    while tail < stop - first and before[-1 - tail] == after[-1 - tail]:
+        tail += 1
+    # A second edit can mask a duplicated run at either boundary. Do not choose which copy survived.
+    middle = set(before[first:len(before) - tail])
+    middle.update(after[first:len(after) - tail])
+    while first and before[first - 1] in middle:
+        first -= 1
+    while tail and before[-tail] in middle:
+        tail -= 1
+    yield 0, 0, first
+    old, new = len(before) - tail, len(after) - tail
+    if min(old, new) > first:
+        # Only unique lines in the same order are anchors. A move invalidates both crossing anchors.
+        counts = Counter(before)
+        positions = {before[i]: i for i in range(first, old) if counts[before[i]] == 1}
+        counts = Counter(after)
+        anchors = [(positions[after[i]], i) for i in range(first, new)
+                   if counts[after[i]] == 1 and after[i] in positions]
+        right = [old] * len(anchors)
+        for i in range(len(anchors) - 2, -1, -1):
+            right[i] = min(right[i + 1], anchors[i + 1][0])
+        high = first - 1
+        a = b = first
+        for i, (x, y) in enumerate(anchors):
+            if high < x < right[i]:
+                if x - a == y - b and before[a:x] == after[b:y]:
+                    yield a, b, x - a + 1
+                else:
+                    yield x, y, 1
+                a, b = x + 1, y + 1
+            high = max(high, x)
+    yield old, new, tail
+
+
+def changed_lines(raw, text):
+    before, after = EOL.split(raw.decode("utf-8-sig")), EOL.split(text)
+    return changed_bitmap(matching_lines(before, after), len(after))
+
+
+def changed_bitmap(blocks, count):
+    extra, cursor = bytearray(), 0
+    for _, start, size in blocks:
+        if start > cursor:
+            mark_lines(extra, cursor + 1, start)
+        cursor = start + size
+    if cursor < count:
+        mark_lines(extra, cursor + 1, count)
+    return b64encode(extra).decode("ascii")
+
+
+def mark_lines(extra, first, last):
+    extra.extend(bytes(max(0, last // 8 + 1 - len(extra))))
+    for number in range(first, last + 1):
+        extra[number // 8] |= 1 << (number % 8)
 
 
 def refusal(index, reason):
@@ -239,10 +309,11 @@ class Fragments:
             cursor = self.offset(end)
         parts.append(separated(previous, self.original[cursor:]))
         text = "".join(parts)
-        # Only the Reader and MCP exchange the overflow bitmap, never the client.
-        extra = bytearray()
+        # Map only complete copied lines, including copies between occurrences beyond PLACES.
+        blocks = []
+        old = new = 0
         pos, line = 0, 1
-        for i, (_, _, index, _) in enumerate(changes):
+        for i, (_, right, index, _) in enumerate(changes):
             block = parts[2 * i + 1]
             start = pos + len(parts[2 * i])
             first = line + line_breaks(text, pos, start)
@@ -252,11 +323,12 @@ class Fragments:
             ranges = results[index]["ranges"]
             if len(ranges) < PLACES:
                 ranges.append(dict(startLine=first, endLine=last))
-            elif first <= last:
-                extra.extend(bytes(max(0, last // 8 + 1 - len(extra))))
-                for number in range(first, last + 1):
-                    extra[number // 8] |= 1 << (number % 8)
-        details = {"edits": results}
-        if extra:
-            details["changedLines"] = b64encode(extra).decode("ascii")
+            if first - 1 > new:
+                blocks.append((old, new, first - 1 - new))
+            # A splice in either line leaves only a partial copy, even for an empty replacement.
+            partial = int((right > 0 and self.text[right - 1] != "\n") or (pos > 0 and text[pos - 1] not in "\r\n"))
+            old, new = self.line(right) - 1 + partial, line - 1 + partial
+        if old < len(self.starts):
+            blocks.append((old, new, len(self.starts) - old))
+        details = {"edits": results, "lineMap": blocks, "changedLines": changed_bitmap(blocks, line_breaks(text) + 1)}
         return self.bom + text.encode("utf-8"), details

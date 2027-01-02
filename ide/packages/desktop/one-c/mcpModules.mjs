@@ -273,10 +273,10 @@ export async function readModule(api, { projectName, modulePath, startLine, endL
 }
 
 async function save(api, { projectName, modulePath, revision, check }, change) {
-  const { kind, path } = await moduleDocument(api, projectName, modulePath);
+  const { kind, path, doc } = await moduleDocument(api, projectName, modulePath);
   let saved;
   try {
-    saved = await api("save", path, { revision, ...change });
+    saved = await api("save", path, { revision, ...change, ...(check && "text" in change && { trackChanges: true }) });
   } catch (error) {
     if (error.status !== 409) throw error;
     // Read again after rejection: the file may have changed between the initial read and publication.
@@ -292,7 +292,11 @@ async function save(api, { projectName, modulePath, revision, check }, change) {
   const result = { modulePath, project: kind, revision: saved.revision, ...saved.method,
     ...(saved.edits && { edits: saved.edits }),
     ...(saved.externalBuild && { build: saved.externalBuild }) };
-  return check ? checkSaved(api, path, result, change.method?.action, saved.changedLines) : result;
+  if (!check) return result;
+  // An older reader may know the resulting ranges but not which original lines survived.
+  const before = !doc.missing && doc.revision === revision && ("text" in change || saved.lineMap)
+    ? { revision, text: doc.text, lineMap: saved.lineMap } : undefined;
+  return checkSaved(api, path, result, change.method?.action, saved.changedLines, projectName, before);
 }
 
 export const editSource = (api, { edits, ...args }) => save(api, args, { edits });
