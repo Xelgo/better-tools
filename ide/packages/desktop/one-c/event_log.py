@@ -184,6 +184,12 @@ class EventLog:
         elif route == "/api/support":
             self.add("info", tr("Поддержка"), tr("Сохранены правила поддержки"))
         elif route == "/api/validate":
+            if result.get("failure"):
+                self.add("error", tr("1С"), result["failure"]["message"])
+                return
+            if result.get("state") == "cancelled":
+                self.add("info", tr("1С"), result["moduleCheckMessage"])
+                return
             self.add("info", tr("1С"), tr("Пробная загрузка завершена"))
             if result.get("warnings"):
                 self.add("warning", tr("1С"), tr("Предупреждения при загрузке"), "\n".join(result["warnings"]))

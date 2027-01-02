@@ -35,20 +35,50 @@ class Execution:
         return steps, None
 
 
+def validation_output(log, result):
+    from standalone import command_output
+
+    try:
+        raw = log.read_bytes()
+    except FileNotFoundError:
+        raw = b""
+    except OSError as exc:
+        return str(exc)
+    try:
+        text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+    except UnicodeError:
+        text = raw.decode("cp1251", "replace")
+    return "\n".join(filter(None, (text.strip(), command_output(result).strip())))
+
+
 class DesignerBatch(Execution):
     def run(self, folder, base, common, title, flags, activity, event):
-        with temporary_directory(prefix="zcode-1c-") as tmp:
+        output = self.execute(folder, base, common, title, flags, on_return=activity.returned)
+        return [title + (" — " + output[-2500:] if output else "")]
+
+    def execute(self, folder, base, common, title, flags, *, on_return=None, timeout=None, require_log=False):
+        """Keep the full sanitized log until the caller has counted diagnostics."""
+        with temporary_directory(prefix="zcode-1c-", ignore_cleanup_errors=require_log) as tmp:
             log = Path(tmp) / "designer.log"
             args = [folder / program("1cv8"), "DESIGNER", *common, "/DisableStartupDialogs",
                     "/DisableStartupMessages", *flags, "/Out", log]
-            result = reader_processes.run_batch(args, client_base=base)
-            activity.returned(result.returncode)
-            output = log.read_text("utf-8-sig", errors="replace").strip() if log.is_file() else ""
+            options = {"timeout": timeout} if timeout is not None else {}
+            if require_log:
+                options["tree_output"] = Path(tmp)
+            result = reader_processes.run_batch(args, client_base=base, **options)
+            if on_return:
+                on_return(result.returncode)
+            if require_log:
+                output = validation_output(log, result)
+            else:
+                output = log.read_text("utf-8-sig", errors="replace").strip() if log.is_file() else ""
             output = client_auth.redact(base, output)
+            if require_log and not log.is_file() and not result.returncode:
+                raise PlatformFailure(tr("Конфигуратор не создал журнал проверки модулей."), output, reason="missingLog")
             if result.returncode:
                 check_windows_login(args, output)
                 raise PlatformFailure(tr("{title} · код {returncode}. {value}", {'title': format(title), 'returncode': format(result.returncode), 'value': output[-2500:]}), output)
-            return [title + (" — " + output[-2500:] if output else "")]
+            return output
 
 
 class IbcmdBatch(Execution):

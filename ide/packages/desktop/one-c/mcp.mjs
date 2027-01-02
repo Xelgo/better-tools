@@ -10,7 +10,7 @@ import { checkModule, checkObject, findProject } from "./mcpCheck.mjs";
 import { createExternalReportDcs, editDcs, readDcs } from "./mcpDcs.mjs";
 import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
-import { registerDatabaseTools } from "./mcpDatabase.mjs";
+import { registerDatabaseTools, validationResult } from "./mcpDatabase.mjs";
 import { registerDumpTools } from "./mcpDump.mjs";
 import { registerMethodTools } from "./mcpMethods.mjs";
 import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
@@ -504,14 +504,16 @@ tool(
 );
 tool(
   "validate_configuration",
-  "Загрузить и применить XML в новой временной файловой базе, затем выгрузить обратно.",
+  "Загрузить XML основной конфигурации во временную базу, применить, выгрузить и сверить имена и UUID. По умолчанию модули не компилируются (moduleCheck=notRun). Для проверки передайте checkModules=true. Нужны Конфигуратор той же версии и лицензия 1С. При running передайте projectName и operationId в get_configuration_validation. При passed Конфигуратор не сообщил об ошибках. При unproven см. moduleCheckMessage, при failed — failure. Если известны места, см. moduleErrorCount и первые 20 ошибок в moduleErrors. При неизвестном типе см. failure.references. Расширения не поддерживаются.",
   {
+    checkModules: z.boolean().optional(),
+    waitSeconds: z.int().min(0).max(20).default(5),
     version: z
       .string()
       .regex(/^\d+(?:\.\d+){1,3}$/)
       .optional(),
   },
-  ({ version }) => api("validate", "Configuration.xml", { version }),
+  validationResult,
 );
 
 const moduleAddress = { projectName: z.string(), modulePath };
@@ -672,7 +674,7 @@ tool(
 );
 tool(
   "find_usages",
-  "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Для чтения BSL передайте project и path из результата в projectName и modulePath. Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded, непрочитанные проекты и файлы в unread. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
+  "Где в сохранённых файлах проекта и связанных проектов используется объект, реквизит, табличная часть, форма (fqn) или метод (modulePath, method). Если объект есть только в связанном проекте, в definedIn будет имя проекта. Если объект нигде не найден, поиск по имени вернёт exists=false. Для CatalogRef.Имя укажите fqn=Catalog.Имя. Для чтения BSL передайте project и path из результата в projectName и modulePath. Группы панели в groups, виды мест в kinds. Для вида \"возможно\" причина в note. Повторы в mentions. Ограничения поиска в excluded, непрочитанные проекты и файлы в unread. Пустой ответ не доказывает, что код не нужен. kind оставляет один вид. Для следующей страницы или при state=running повторите с searchId и offset=nextOffset.",
   {
     fqn: fqn.optional(),
     modulePath: modulePath.optional(),
@@ -695,7 +697,7 @@ tool(
     const stop = () => api("usages", undefined, { searchId, stop: true }).catch(() => {});
     mcpReq?.signal.addEventListener("abort", stop, { once: true });
     try {
-      const report = await api("usages", undefined, { searchId, projectId: project.id, ...args });
+      const report = await api("usages", undefined, { searchId, projectId: project.id, allowMissing: parts?.length === 2, ...args });
       for (const row of report.results ?? []) row.path = row.path.replace(/^@[a-f0-9]{32}\//, "");
       return report;
     } finally {
