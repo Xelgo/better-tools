@@ -51,7 +51,7 @@ enum Ui {
     Reload,
     Quit,
     /// A panel window waits for the event loop that owns the native windows.
-    PanelOpen,
+    PanelOpen(String),
     /// The window of a panel was not created: the page must return the panel into the IDE.
     PanelReturn(String),
 }
@@ -385,7 +385,7 @@ fn run(smoke: bool, playwright: bool) -> Result<()> {
         *flow = ControlFlow::WaitUntil(next);
         match event {
             Event::UserEvent(Ui::Reload) => if !reloading { guard.start(&web, true); },
-            Event::UserEvent(Ui::PanelOpen) => panels.finish(event_loop),
+            Event::UserEvent(Ui::PanelOpen(id)) => panels.finish(event_loop, &id),
             // The window of the panel was not created: the page brings the panel back itself.
             Event::UserEvent(Ui::PanelReturn(id)) => {
                 let _ = web.evaluate_script(&format!(
