@@ -135,7 +135,7 @@ window.bslContext = (() => {
     if (refresh && root) refreshRoots.add(root);
     clearPreview();
   }
-  function ensureStarted(path = configuration.path) {
+  function ensureStarted(path = configuration.path, recheck = false) {
     const problems = $("toggleProblems");
     if (!window.bslDiagnostics && problems) {
       problems.disabled = true;
@@ -144,6 +144,8 @@ window.bslContext = (() => {
     }
     const root = rootOf(path);
     if (!root) return Promise.resolve("failed");
+    // A failed response is cached too. Ask for status once more before retrying a live check.
+    if (recheck && servers.get(root)?.state === "failed") servers.delete(root);
     if (!servers.has(root)) {
       const info = {state:"starting"};
       servers.set(root, info);

@@ -634,6 +634,7 @@ class McpModules(McpArea):
                     t.model.getValue(1) === s)""", arg=[path, source])
             self.open_module(page, path)
             key = "⌘Z" if sys.platform == "darwin" else "Ctrl+Z"
+            self.assertEqual(self.ask("check_module", modulePath=COMMON)["tabs"][0]["state"], "replaced")
             expect(page.locator("#status")).to_contain_text(key)
             page.evaluate("editor.focus()")
             page.keyboard.press("ControlOrMeta+z")

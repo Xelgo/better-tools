@@ -99,19 +99,25 @@ window.reloadModule = (t, doc, { agent = false, notified = false } = {}) => {
   const warning = !t.dirty && t.borrowWarning;
   // 重读模块时 Monaco 会同步触发 mark，暂时把模块标为已修改。保留所属表单的提示。
   const skipped = !t.dirty && t.formTab?.skippedWarning;
-  const changed = window.reloadText(t, text, agent || replaced, replaced);
+  const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
+  let changed;
+  t.applyingMcp = agent;
+  try {
+    changed = window.reloadText(t, text, agent || replaced, replaced);
+  } finally {
+    delete t.applyingMcp;
+  }
   if (warning) t.borrowWarning = warning;
   if (skipped) t.formTab.skippedWarning = skipped;
   t.savedText = doc.text;
   if (t.mode === "bsl" && wasLocked !== (t.support === 0)) bslContext.attach(t);
-  const merged = draft && text.replace(/\r\n?/g, "\n") !== doc.text.replace(/\r\n?/g, "\n");
   t.saved = merged ? null : t.model.getAlternativeVersionId();
   if (agent || replaced) {
     t.outside = false;
     delete t.autosaveError;
     debugTools.saved(t, doc.text, t.saved);
     // The tab has no edits now, but closing it would lose the replaced draft without a question.
-    if (draft && changed && !merged) t.replacedDraft = true;
+    if (replaced || (draft && changed && !merged)) t.replacedDraft = true;
     if (replaced) t.mcpNotice = replaced;
     else if (draft && changed) t.mcpNotice = merged
       ? tr("MCP обновил модуль. Ваши правки остались во вкладке.")
@@ -219,7 +225,8 @@ window.watchMetadata = () => {
         const bytes = new TextEncoder().encode(t.model.getValue(monaco.editor.EndOfLinePreference.LF));
         const hash = await crypto.subtle.digest("SHA-256", bytes);
         const hex = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
-        state = hex === digest ? "current" : t.dirty ? "edited" : "pending";
+        if (hex === digest) state = t.replacedDraft ? "replaced" : "current";
+        else state = t.dirty ? "edited" : "pending";
       }
       return bslContext.rpc({ action: "tabState", path, check, state });
     }
