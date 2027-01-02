@@ -61,6 +61,16 @@ export async function checkObject(api, { projectName, ...args }) {
 // One failed comparison per stdio connection. Never share the old source with another agent.
 let retry;
 
+function retryMessage(check, projectName, modulePath, revision) {
+  const args = { projectName, modulePath, important: true, afterWrite: revision };
+  const reason = check.reason ? check.reason + "." : {
+    starting: "BSL Analyzer запускается.",
+    busy: "Анализатор занят.",
+    timeout: "Проверка заняла больше 20 секунд.",
+  }[check.state];
+  return `${reason} Повторите только проверку check_module(${JSON.stringify(args)}).`;
+}
+
 export async function checkModule(api, args) {
   const { method, ranges, startLine, endLine } = args;
   if ([method, ranges, startLine || endLine].filter(Boolean).length > 1)
@@ -74,13 +84,17 @@ export async function checkModule(api, args) {
       args.includeAll === false || (args.limit ?? 100) !== 100)
     throw Error(FULL_LIST);
   const revision = args.afterWrite;
-  const saved = retry?.api === api && retry.path === path && retry.revision === revision ? JSON.parse(retry.data) : {};
+  const pending = retry?.api === api && retry.path === path && retry.revision === revision ? retry : null;
+  const saved = pending ? JSON.parse(pending.data) : {};
   const result = await checkFile(api, path, owner.kind, args, {
     revision, before: saved.before, changesKnown: !!saved.changesKnown,
     changed: changedRange(saved.ranges ?? [], saved.changedLines),
   });
   if (result.state === "checked" && result.revision !== revision)
     return { state: "stale", message: MESSAGES.stale };
+  if (pending && result.baseline) pending.compared = true;
+  if (["starting", "busy", "timeout"].includes(result.state))
+    result.message = retryMessage(result, args.projectName, args.modulePath, revision);
   return result;
 }
 
@@ -134,7 +148,11 @@ export async function checkSaved(api, path, result, action, changedLines, projec
     check = { state: signal.aborted ? "timeout" : "failed", message };
   }
   if (["starting", "busy", "timeout"].includes(check.state)) {
-    const args = { projectName, modulePath, important: true, afterWrite: revision };
+    if (retry?.api === api && !retry.compared && retry.path === path && retry.revision === before?.revision) {
+      // The line map covers only the last edit. Match the original and final text again.
+      const original = JSON.parse(retry.data).before;
+      if (original) before = { revision: original.revision, text: original.text };
+    }
     clearTimeout(retry?.timer);
     retry = undefined;
     const data = JSON.stringify({ before, changedLines, ranges, changesKnown });
@@ -142,13 +160,8 @@ export async function checkSaved(api, path, result, action, changedLines, projec
       const timer = setTimeout(() => { retry = undefined; }, 120000).unref();
       retry = { api, path, revision, data, timer };
     }
-    const reason = check.reason ? check.reason + "." : {
-      starting: "BSL Analyzer запускается.",
-      busy: "Анализатор занят.",
-      timeout: "Проверка заняла больше 20 секунд.",
-    }[check.state];
     check.baseline = false;
-    check.message = `${reason} Повторите только проверку check_module(${JSON.stringify(args)}).`;
+    check.message = retryMessage(check, projectName, modulePath, revision);
   }
   return { ...saved, check };
 }
@@ -189,15 +202,14 @@ function important(row) {
     (row.severity === "info" && COMPILE.has(row.code));
 }
 
-function priority(row, baseline) {
+function priority(row) {
   const rank = row.severity === "error" ? 0 : COMPILE.has(row.code) ? 1 : 2;
   if (row.new) return rank;
-  // Without a comparison an error outside the edit might be new.
-  return (baseline && row.changed ? 3 : 6) + rank;
+  return (row.changed ? 3 : 6) + rank;
 }
 
-function byPriority(a, b, baseline = false) {
-  return priority(a, baseline) - priority(b, baseline) || Number(!!b.changed) - Number(!!a.changed) || byPosition(a, b);
+function byPriority(a, b) {
+  return priority(a) - priority(b) || Number(!!b.changed) - Number(!!a.changed) || byPosition(a, b);
 }
 
 // Count occurrences, but measure the serialized groups.
@@ -225,7 +237,7 @@ function byCode(rows) {
 function writeReport(rows, baseline, changesKnown, brief) {
   const candidates = rows.filter(row => row.changed || row.new || row.severity === "error" ||
     (!brief && !changesKnown) || (!baseline && important(row)));
-  const selected = bounded(candidates.sort((a, b) => byPriority(a, b, baseline)), grouped, brief ? 3500 : undefined);
+  const selected = bounded(candidates.sort(byPriority), grouped, brief ? 3500 : undefined);
   const hidden = rows.length - selected.length;
   const omitted = candidates.slice(selected.length);
   const shown = new Set(candidates.slice(0, selected.length));

@@ -324,6 +324,75 @@ class CheckAfterWrite(McpArea):
         self.assertEqual((result["baseline"], result["shown"]), (True, 0))
         self.assertEqual(self.server.buffer_users, 0)
 
+    def test_two_active_writes_take_turns_comparing(self):
+        other = self.file.with_name("Other.bsl")
+        server = self.server
+        first_ready, second_ready, reserving = Event(), Event(), Event()
+        wait = server.buffer_gate.wait
+        previews = []
+
+        def observe(timeout):
+            reserving.set()
+            return wait(timeout)
+
+        def report(uri, rel, text, check):
+            if text == "first":
+                first_ready.set()
+                self.assertTrue(second_ready.wait(5))
+            elif text == "second":
+                second_ready.set()
+                self.assertTrue(reserving.wait(5))
+            else:
+                self.assertEqual(server.buffer_users, 1)
+                previews.append(text)
+            return dict(items=[])
+
+        def check(file, text):
+            file.write_bytes(text.encode())
+            return server.assist(dict(action="checkFile", saved=True, path=Path(COMMON).with_name(file.name).as_posix(),
+                                      revision=app.revision(file.read_bytes()), before=dict(text="old " + text),
+                                      checkDeadline=time.time() * 1000 + 20000))
+
+        self.diagnose.side_effect = report
+        with patch.object(server.buffer_gate, "wait", observe), ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(check, self.file, "first")
+            self.assertTrue(first_ready.wait(5))
+            second = pool.submit(check, other, "second")
+            self.assertTrue(first.result(10)["baseline"])
+            self.assertTrue(second.result(10)["baseline"])
+        self.assertEqual(previews, ["old first", "old second"])
+        self.assertEqual(server.buffer_users, 0)
+        self.assertIsNone(server.cancel_baseline)
+
+    def test_comparison_wait_reserves_time_for_the_saved_report(self):
+        self.file.write_bytes(b"new")
+        server = self.server
+        other = Future()
+        self.addCleanup(server._release_baseline)
+
+        def report(*args):
+            server.cancel_baseline = other
+            return dict(items=[remark(1, "Warning")])
+
+        def expire(predicate, timeout):
+            self.assertFalse(predicate())
+            self.assertEqual(timeout, 0.25)
+            self.assertEqual(server.buffer_users, 0)
+            clock.monotonic.return_value = timeout
+            return False
+
+        self.diagnose.side_effect = report
+        with patch("bsl_documents.time") as clock, patch.object(server.buffer_gate, "wait_for", side_effect=expire) as wait:
+            clock.time.return_value = 100
+            clock.monotonic.return_value = 0
+            result = server.assist(dict(action="checkFile", saved=True, path=COMMON, revision=app.revision(b"new"),
+                                        before=dict(text="old"), checkDeadline=101250))
+            wait.assert_called_once()
+        self.assertFalse(result["baseline"])
+        self.assertEqual(result["items"], [remark(1, "Warning")])
+        self.assertIs(server.cancel_baseline, other)
+        self.assertEqual(server.buffer_users, 0)
+
     def overlapping_writes(self, outcome="complete"):
         other = self.file.with_name("Other.bsl")
         self.file.write_bytes(b"old")
@@ -955,7 +1024,7 @@ class EditModuleSource(McpArea):
             self.assertEqual(check["hiddenBySeverity"], dict(error=0, warning=0, info=0, hint=150))
             self.assertNotIn("nextOffset", check)
             self.assertEqual([(d["line"], d.get("changed")) for d in check["diagnostics"]],
-                             [(2501, True), (2001, None), (2500, True)])
+                             [(2501, True), (2500, True), (2001, None)])
             page = self.mcp.call("check_module", **self.address)
             self.assertEqual(page["nextOffset"], 100)
             self.assertEqual([d["line"] for d in page["diagnostics"]], list(range(1, 101)))
@@ -966,6 +1035,51 @@ class EditModuleSource(McpArea):
         args = json.loads(message.split("check_module(", 1)[1].removesuffix(")."))
         self.assertEqual(args, dict(self.address, important=True, afterWrite=result["revision"]))
         return args
+
+    def test_changed_remarks_first_without_comparison(self):
+        self.file.write_bytes(b"// old\n" * 150 + b"// edit")
+        items = [remark(i, "OldError", 1) for i in range(1, 151)]
+        items.extend([remark(151, "Style", 4), remark(151, "SemicolonPresence", 3)])
+
+        def respond(body):
+            if body["action"] == "status":
+                return dict(state="ready")
+            return dict(items=items, revision=app.revision(self.file.read_bytes()))
+
+        with patch.object(bsl_service.LanguageServer, "assist", side_effect=respond):
+            full = self.change(dict(oldText="edit", newText="first"), check=True)["check"]
+        with patch.object(bsl_service.LanguageServer, "assist", return_value=dict(state="busy")):
+            args = self.retry_args(self.change(dict(oldText="first", newText="second"), check=True))
+        with patch.object(bsl_service.LanguageServer, "assist", side_effect=respond):
+            brief = self.mcp.call("check_module", **args)
+        for result in (full, brief):
+            self.assertFalse(result["baseline"])
+            self.assertEqual([d["code"] for d in result["diagnostics"]], ["SemicolonPresence", "Style", "OldError"])
+            self.assertNotIn("hiddenChanged", result)
+            self.assertEqual(result["hiddenBySeverity"]["error"], 52)
+
+    def test_retry_after_two_unfinished_writes(self):
+        original = self.read()["source"]
+        server = self.ws.language(self.ws.resolve(COMMON)[0])
+        server.state, server.diagnostics = "ready", True
+        with patch.object(server, "assist", return_value=dict(state="busy")):
+            self.retry_args(self.change(dict(oldText="Сумма", newText="Цена"), check=True))
+            args = self.retry_args(self.change(dict(oldText="Расчёт", newText="Итог"), check=True))
+        for state in ("busy", "timeout"):
+            with patch.object(server, "assist", return_value=dict(state=state)):
+                again = self.mcp.call("check_module", **args)
+            self.assertEqual(again["state"], state)
+            self.assertEqual(self.retry_args(dict(check=again, revision=args["afterWrite"])), args)
+
+        def report(uri, rel, text, check):
+            self.assertNotIn("lineMap", check.before)
+            return dict(items=[remark(2, "Warning")] if "Цена" in text else [])
+
+        with patch.object(server, "_send"), patch.object(server, "_diagnose", side_effect=report) as diagnose:
+            result = self.mcp.call("check_module", **args)
+        self.assertEqual(diagnose.call_args.args[2], original)
+        row, = result["diagnostics"]
+        self.assertEqual((row["line"], row["code"], row["new"]), (2, "Warning", True))
 
     def test_retry_compares_only_own_saved_revision(self):
         server = self.ws.language(self.ws.resolve(COMMON)[0])

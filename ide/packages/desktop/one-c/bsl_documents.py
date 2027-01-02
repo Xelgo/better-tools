@@ -147,8 +147,10 @@ class Documents:
             ticket = object()
             queue.append(ticket)
             try:
-                if editor and self.cancel_baseline is not None and not self.cancel_baseline.done():
-                    self.cancel_baseline.set_result(None)
+                if editor:
+                    if self.cancel_baseline is not None and not self.cancel_baseline.done():
+                        self.cancel_baseline.set_result(None)
+                    # A check of this document may itself be waiting for a comparison.
                     self.buffer_gate.notify_all()
 
                 def available():
@@ -263,13 +265,29 @@ class Documents:
             self.cancel_baseline = None
             self.buffer_gate.notify_all()
 
-    def _reserve_baseline(self, check, preview):
+    def _reserve_baseline(self, uri, check, preview):
         with self.buffer_gate:
-            if self.cancel_baseline is not None or check.remaining() <= 1:
+            doc = self.documents[uri]
+
+            def available():
+                # Let editors and requests woken by the last comparison enter first.
+                return self.cancel_baseline is None and not any(
+                    d.editors or d.next_request() for d in self.documents.values())
+
+            if doc.editors or check.remaining() <= 1:
                 return False
-            # Let editors and requests woken by the last comparison enter before the next preview.
-            if any(doc.editors or doc.next_request() for doc in self.documents.values()):
-                return False
+            if not available():
+                # Keep our document, but let the other preview get exclusive access to the analyzer.
+                self.buffer_users -= 1
+                self.buffer_gate.notify_all()
+                try:
+                    if not self.buffer_gate.wait_for(lambda: doc.editors or available(),
+                                                     timeout=min(3, check.remaining() - 1)):
+                        return False
+                finally:
+                    self.buffer_users += 1
+                if doc.editors or check.remaining() <= 1:
+                    return False
             self.cancel_baseline = check.cancel = Future()
             preview.callback(self._release_baseline)
             # Let the active project check finish, without admitting the next file ahead of us.
@@ -281,7 +299,7 @@ class Documents:
         deadline = check.deadline
         try:
             with ExitStack() as preview:
-                if not self.skip_analyzer and not self._reserve_baseline(check, preview):
+                if not self.skip_analyzer and not self._reserve_baseline(uri, check, preview):
                     return None
                 if check.remaining() <= 1:
                     return None
