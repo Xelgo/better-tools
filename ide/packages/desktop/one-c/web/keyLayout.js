@@ -8,7 +8,8 @@
 //
 // The page also takes the keys that would otherwise reach nobody: a copy or a cut of nothing
 // wipes the clipboard, and the menu does not get the keys of a detached panel. The first is
-// stopped, the second goes to the shell, which runs the item of the menu.
+// stopped, the second goes to the shell, which runs the item of the menu. Escape in a search
+// field of a dialog is the third: WebKit keeps it, so the page clears the field or closes.
 window.keyLayout = (() => {
   const signs = { Backquote: 192, Minus: 189, Equal: 187, BracketLeft: 219, BracketRight: 221,
     Backslash: 220, Semicolon: 186, Quote: 222, Comma: 188, Period: 190, Slash: 191 };
