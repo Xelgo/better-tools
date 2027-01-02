@@ -48,6 +48,7 @@ class ModuleWindows:
         self.lock = threading.Lock()
         self.windows = set()
         self.pending = {}
+        self.reconnect_until = 0
 
     def listen(self, connection):
         # A slow or suspended page must never block the writer. EventSource reconnects on disconnect.
@@ -58,14 +59,24 @@ class ModuleWindows:
             select.select([connection], [], [])
         finally:
             with self.lock:
-                self.windows.discard(connection)
+                self._disconnected(connection)
+
+    def _disconnected(self, window):
+        if window in self.windows:
+            self.windows.remove(window)
+            # EventSource may reconnect with unsaved drafts still in the window.
+            self.reconnect_until = time.monotonic() + 15
+
+    def can_run_headless(self):
+        with self.lock:
+            return not self.windows and time.monotonic() >= self.reconnect_until
 
     def _send(self, window, *, topic='', **event):
         try:
             window.sendall(f"{topic}data: {json.dumps(event)}\n\n".encode())
             return True
         except OSError:
-            self.windows.discard(window)
+            self._disconnected(window)
             with suppress(OSError):
                 window.shutdown(socket.SHUT_RDWR)
             return False
@@ -85,7 +96,7 @@ class ModuleWindows:
         with self.lock:
             window = next(iter(self.windows), None)
             if window is None:
-                return None
+                return False if time.monotonic() < self.reconnect_until else None
             # A failed delivery must not bypass the draft check in an open window.
             return window if self._send(window, topic="event: debug\n", **request) else False
 

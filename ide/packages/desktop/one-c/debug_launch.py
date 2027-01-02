@@ -67,27 +67,24 @@ def has_drafts(workspace, projects):
 
 
 def saved_points(workspace):
-    """Like debugPoints.settle on first load: nearest equal line, first point wins. Ignore old session lines."""
-    rows, texts, taken, reset = [], {}, set(), []
+    """A later window resumes without calling tracker.begin(). Keep the lines in the base for it."""
+    rows, texts, taken, changes = [], {}, set(), []
     for point in breakpoints.read(workspace):
-        # A later window resumes this session without calling tracker.begin().
-        if "base" in point:
-            reset.append(dict(id=point["id"], base=None))
-        path, code, line = point["path"], point["code"], point["line"]
+        path = point["path"]
         if path not in texts:
             try:
                 texts[path] = debug_agent.source(workspace, path)
             except (OSError, ValueError):
                 texts[path] = []
-        lines = texts[path]
-        if line > len(lines) or lines[line - 1].strip() != code:
-            matches = (i for i, text in enumerate(lines, 1) if code and text.strip() == code)
-            line = min(matches, key=lambda i: abs(i - point["line"]), default=0)
-        if line and (path, line) not in taken:
+        line = breakpoints.located(texts[path], point)
+        if (path, line) in taken:
+            line = 0
+        if line:
             taken.add((path, line))
             rows.append(dict(id=point["id"], path=path, line=line, condition=point["condition"], enabled=point["enabled"]))
-    if reset:
-        breakpoints.apply(workspace, reset, breakpoints.AGENT)
+        changes.append(dict(id=point["id"], base=line))
+    if changes:
+        breakpoints.apply(workspace, changes, breakpoints.AGENT)
     return rows
 
 
@@ -136,10 +133,10 @@ class Launch:
         if self.window is None:
             self.result["message"] = tr("Подготовка проверки перед отладкой")
             if has_drafts(ws, self.app["updates"]):
-                self.result["warning"] = tr("В службе IDE остались черновики BSL. Для отладки используются сохранённые файлы.")
+                self.result["warning"] = tr("В службе IDE могли остаться черновики BSL. Для отладки используются сохранённые файлы.")
 
     def saved_command(self):
-        if self.windows.windows:
+        if not self.windows.can_run_headless():
             raise ValueError(tr("Окно IDE открылось во время запуска. Повторите debug_start для проверки черновиков."))
         if not self.chain:
             saved = ide_settings.load(self.workspace)

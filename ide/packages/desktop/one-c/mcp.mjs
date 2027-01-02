@@ -643,7 +643,7 @@ tool(
     waitSeconds: waitSeconds.default(0),
     confirm,
   },
-  (args) => debug(api, "read", args),
+  (args) => debug(api, "read", { ...args, sharedAdapter }),
   false,
 );
 tool(
@@ -656,7 +656,7 @@ tool(
     waitSeconds: waitSeconds.default(10),
     confirm,
   },
-  (args) => debug(api, "control", args),
+  (args) => debug(api, "control", { ...args, sharedAdapter }),
   false,
 );
 tool(
