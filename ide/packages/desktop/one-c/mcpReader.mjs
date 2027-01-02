@@ -32,11 +32,7 @@ async function connect() {
   return new URL(address).origin;
 }
 const origin = await connect();
-const disconnected = new AbortController();
 export async function api(route, path = "Configuration.xml", body, signal) {
-  // The reader already checks this HTTP connection between modules. Leave one-shot writes alone.
-  if (route === "search" && body?.regex)
-    signal = signal ? AbortSignal.any([signal, disconnected.signal]) : disconnected.signal;
   const url = new URL("/api/" + route, origin);
   if (!body) url.searchParams.set("path", path);
   // 大型配置导入、应用和导出可能持续数分钟。直接等待本地服务响应，不跟随重定向。
@@ -83,7 +79,6 @@ workspaceKey = activeKey;
 export const workspaceId = activeKey;
 
 process.stdin.once("end", () => {
-  disconnected.abort();
   if (!reader) return;
   // 客户端可以一次写完请求后关闭 stdin。等在途请求及 stdout 响应完成再关闭子进程。
   reader.unref();
