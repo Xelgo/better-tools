@@ -455,10 +455,12 @@ class DebugSession:
             self.pending.pop(ticket)
 
     def wait_stop(self, known, seconds):
-        """Wait for a stop with another ID or for the end of the session. The lock is free meanwhile."""
+        """Wait for a new stop, a live error or the end of the session. The lock is free meanwhile."""
         with self.lock:
+            # After reconnection the window keeps the cancelled cursor notice until the next stop.
             self.calculated.wait_for(
-                lambda: self.done.is_set() or self.listener_error or self.monitor_error or self.error
+                lambda: self.done.is_set() or self.listener_error or self.monitor_error
+                or (self.error and self.error is not CURSOR_INTERRUPTED)
                 or any(stop["id"] not in known for stop in self.stops.values()),
                 timeout=max(0, seconds),
             )
@@ -486,6 +488,7 @@ class DebugSession:
                         self.discover()
                     except ValueError as exc:
                         self.monitor_error = error_text(exc)
+                        self.calculated.notify_all()
             elif op == "target":
                 uid = body["target"]
                 if uid not in self.targets:
