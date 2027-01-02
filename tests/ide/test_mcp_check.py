@@ -193,7 +193,10 @@ class McpCheck(unittest.TestCase):
         self.assertIn("не найден", self.check(method="Отсутствует")["error"])
         self.assertIn("method", self.check(method="Проверка", startLine=2)["error"])
         self.assertIn("диапазона", self.check(startLine=4, endLine=3)["error"])
-        for args in (dict(startLine=9000), dict(endLine=7), dict(ranges=[[1, 2], [6, 7]])):
+        self.assertEqual(self.codes(self.check(endLine=7, includeAll=True)), self.codes(full))
+        self.assertEqual(self.codes(self.check(ranges=[[1, 2], [6, 7]], includeAll=True)),
+                         ["ОШИБКА", "СОВЕТ", "ОШИБКА"])
+        for args in (dict(startLine=9000), dict(ranges=[[1, 2], [7, 8]])):
             self.assertIn("конец модуля", self.check(**args)["error"])
         self.write("Процедура Проверка()\nКонецПроцедуры\n" * 2)
         self.assertIn("несколько раз", self.check(method="Проверка")["error"])

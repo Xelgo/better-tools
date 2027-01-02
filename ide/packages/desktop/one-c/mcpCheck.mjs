@@ -13,7 +13,7 @@ const MESSAGES = {
   unsupported: "Эта версия BSL Analyzer не отдаёт замечания, модуль не проверен.",
   skipped: "Модуль закрыт правилами поддержки, анализатор его не проверяет.",
   stale: "После записи модуль изменился. Перечитайте его и вызовите check_module.",
-  busy: "Анализатор занят этим модулем. Вызовите check_module позже.",
+  busy: "Анализатор занят. Вызовите check_module позже.",
   timeout: "Проверка заняла больше 20 секунд. Вызовите check_module.",
 };
 
@@ -121,7 +121,7 @@ export async function checkSaved(api, path, result, action, changedLines, projec
     const args = { projectName, modulePath, important: true };
     const reason = check.reason ? check.reason + "." : {
       starting: "BSL Analyzer запускается.",
-      busy: "Анализатор занят этим модулем.",
+      busy: "Анализатор занят.",
       timeout: "Проверка заняла больше 20 секунд.",
     }[check.state];
     check.baseline = false;
@@ -180,23 +180,22 @@ function byPriority(a, b) {
 
 // Count occurrences, but measure the serialized groups.
 function bounded(rows, format) {
-  const page = rows.slice(0, 100);
+  const page = rows.slice(0, 100).map(row => row.message?.length > 2000 || row.code.length > 256
+    ? { ...row, code: row.code.slice(0, 256), message: row.message?.slice(0, 2000), truncated: true }
+    : row);
   if (JSON.stringify(format(page)).length <= 19000) return page;
   let low = 0, high = page.length - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (JSON.stringify(format(rows.slice(0, mid))).length <= 19000) low = mid;
+    if (JSON.stringify(format(page.slice(0, mid))).length <= 19000) low = mid;
     else high = mid - 1;
   }
-  if (low) return page.slice(0, low);
-  // Even one oversized message must advance the page. The ordinary check still has the full text.
-  const first = page[0];
-  return [{ ...first, code: first.code.slice(0, 256), message: first.message.slice(0, 2000), truncated: true }];
+  return page.slice(0, low);
 }
 
 function writeReport(rows, baseline, changesKnown) {
-  const candidates = rows.filter(row => row.new || row.severity === "error" ||
-    (!baseline && (important(row) || row.changed || !changesKnown)));
+  const candidates = rows.filter(row => row.changed || row.new || row.severity === "error" ||
+    !changesKnown || (!baseline && important(row)));
   const selected = bounded(candidates.sort(byPriority), grouped);
   const hidden = rows.length - selected.length;
   const hiddenNew = candidates.slice(selected.length).filter(row => row.new).length;
@@ -204,7 +203,7 @@ function writeReport(rows, baseline, changesKnown) {
     baseline, ...(!changesKnown && { changesKnown }), ...(hiddenNew && { hiddenNew }),
     total: rows.length, shown: selected.length, hidden, hiddenBySeverity: counts(rows, selected),
     diagnostics: grouped(selected),
-    ...((hidden || selected[0]?.truncated) && { hint: FULL_LIST }),
+    ...((hidden || selected.some(row => row.truncated)) && { hint: FULL_LIST }),
   };
 }
 
@@ -212,7 +211,7 @@ function readReport(rows, args, { methodRange, lineCount }) {
   const { includeAll = true, offset = 0, limit = 100, ranges, severity, method } = args;
   if (method && !methodRange) throw Error("Не удалось определить границы метода. Обновите Better Tools.");
   const { startLine, endLine } = methodRange ?? args;
-  if (startLine > lineCount || endLine > lineCount || ranges?.some(([, end]) => end > lineCount))
+  if (startLine > lineCount || ranges?.some(([start]) => start > lineCount))
     throw Error(`Диапазон выходит за конец модуля. Строк в модуле — ${lineCount}.`);
   const selected = rows.filter(row =>
     (!args.important || important(row)) &&
@@ -227,7 +226,7 @@ function readReport(rows, args, { methodRange, lineCount }) {
   return {
     total: selected.length, hidden: rows.length - selected.length,
     ...((startLine || endLine || severity || ranges || args.important) && { hiddenBySeverity: counts(rows, selected) }),
-    ...(diagnostics[0]?.truncated && { hint: FULL_LIST }),
+    ...(diagnostics.some(row => row.truncated) && { hint: FULL_LIST }),
     diagnostics,
     nextOffset: end < selected.length ? end : null,
   };
@@ -260,14 +259,14 @@ async function checkFile(api, path, project, args, write) {
     return { ...file, state, message: reply.disabled ? MESSAGES.disabled : (reply.skipped && reply.reason) || MESSAGES[state] || MESSAGES.failed };
   }
   const baseline = reply.baseline === true;
-  const rows = reply.items.map(({ range, severity, code, message, new: added }) => {
+  const rows = reply.items.map(({ range, severity, code, message, new: added, changed }) => {
     const line = range.start.line + 1, endLine = (range.end ?? range.start).line + 1;
     const row = { line, column: range.start.character + 1, severity: SEVERITIES[severity - 1] ?? "error",
       code: String(code ?? ""), message };
     if (!write) row.endLine = endLine;
     else {
       if (baseline && added) row.new = true;
-      if (write.changed(line, endLine)) row.changed = true;
+      if (changed || write.changed(line, endLine)) row.changed = true;
     }
     return row;
   });

@@ -1,8 +1,8 @@
 """LSP document buffers, editor requests and checks of saved files."""
 from bisect import bisect_right
 from collections import Counter
-from concurrent.futures import Future, wait
-from contextlib import contextmanager
+from concurrent.futures import FIRST_COMPLETED, Future, wait
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import re
 import threading
@@ -25,28 +25,48 @@ def method_range(text, name):
     return dict(startLine=line_number(text, start), endLine=line_number(text, end))
 
 
+MEASUREMENTS = {"MethodSize", "CognitiveComplexity", "CyclomaticComplexity"}
+
+
 def signature(item):
-    return item["range"]["start"]["line"], item.get("code"), item.get("severity"), item["message"]
+    start = item["range"]["start"]
+    end = item["range"].get("end", start)
+    code = item.get("code")
+    detail = code, item.get("severity"), None if code in MEASUREMENTS else item["message"]
+    return start["line"], end["line"], start["character"], end["character"], detail
 
 
-def mark_new(before, after, previous, items):
+def mark_new(before, after, previous, items, line_map=None):
     from module_edits import matching_lines
-    blocks = list(matching_lines(before.split("\n"), after.split("\n")))
-
-    def key(row, side):
-        line, *details = row
-        block = blocks[bisect_right(blocks, line, key=lambda b: b[side]) - 1]
-        offset = line - block[side]
-        # Inside a replacement only the multiset is reliable. Elsewhere keep the exact occurrence.
-        return (block[1] + offset if offset < block[2] else None, *details)
-
-    left = Counter(key(row, 0) for row in previous)
-    for index, item in enumerate(items):
-        match = key(signature(item), 1)
-        if left[match]:
-            left[match] -= 1
+    if line_map is None:
+        line_map = matching_lines(before.split("\n"), after.split("\n"))
+    # A multi-line diagnostic must fit in one continuous run on both sides of the edit.
+    blocks = []
+    for old, new, size in line_map:
+        if not size:
+            continue
+        shift = old - new
+        if blocks and blocks[-1][1:] == (new, shift):
+            new_start = blocks.pop()[0]
         else:
-            items[index] = dict(item, new=True)
+            new_start = new
+        blocks.append((new_start, new + size, shift))
+    left = Counter(previous)
+    known = {row[-1] for row in left}
+    for index, item in enumerate(items):
+        first, last, column, end, detail = signature(item)
+        pos = bisect_right(blocks, first, key=lambda b: b[0]) - 1
+        if pos >= 0 and last < blocks[pos][1]:
+            shift = blocks[pos][2]
+            match = first + shift, last + shift, column, end, detail
+            if left[match]:
+                left[match] -= 1
+                continue
+        elif detail in known:
+            # A familiar message on an edited range is neither safely old nor provably new.
+            items[index] = dict(item, changed=True)
+            continue
+        items[index] = dict(item, new=True)
 
 
 class SavedCheck:
@@ -58,6 +78,8 @@ class SavedCheck:
         self.path = path
         self.revision = body["revision"]
         self.before = body.get("before")
+        self.cancel = None
+        self.preview = None
         self.stamp = self.file_stamp()
 
     def file_stamp(self):
@@ -69,7 +91,7 @@ class SavedCheck:
 
     def remaining(self):
         seconds = self.deadline - time.monotonic()
-        if seconds <= 0:
+        if seconds <= 0 or self.cancel and self.cancel.done():
             raise TimeoutError
         if self.file_stamp() != self.stamp:
             raise StaleCheck
@@ -78,25 +100,36 @@ class SavedCheck:
     def result(self, future):
         # Even an editor save or a write without check=true supersedes this report.
         while not future.done():
-            wait([future], timeout=min(0.2, self.remaining()))
+            timeout = min(0.2, self.remaining())
+            if self.cancel:
+                wait([future, self.cancel], timeout=timeout, return_when=FIRST_COMPLETED)
+            else:
+                wait([future], timeout=timeout)
         self.remaining()
         return future.result()
 
 
 class Documents:
     @contextmanager
-    def _buffers(self, *, wait=True):
+    def _buffers(self, *, wait=True, editor=False):
         # Different documents normally run in parallel. Only the temporary old text needs isolation.
-        if not self.buffer_gate.acquire(blocking=wait):
-            yield False
-            return
-        self.buffer_users += 1
-        self.buffer_gate.release()
+        with self.buffer_gate:
+            if self.cancel_baseline is not None:
+                if not wait:
+                    yield False
+                    return
+                # Wake the LSP wait immediately. Enter only after the saved buffer is back.
+                if editor and not self.cancel_baseline.done():
+                    self.cancel_baseline.set_result(None)
+                    self.buffer_gate.notify_all()
+                self.buffer_gate.wait_for(lambda: self.cancel_baseline is None)
+            self.buffer_users += 1
         try:
             yield True
         finally:
             with self.buffer_gate:
                 self.buffer_users -= 1
+                self.buffer_gate.notify_all()
 
     def _sync(self, uri, text, *, force=False, collect=True):
         version, previous = self.versions.get(uri, (0, None))
@@ -166,6 +199,9 @@ class Documents:
             version, _ = self.versions[uri]
             future = self.reports[uri, version]
             items = saved_check.result(future) if saved_check else future.result(60)
+        if saved_check and saved_check.preview:
+            # Local rules can read other files. Release other editors as soon as the LSP has replied.
+            saved_check.preview.close()
         if not isinstance(items, list):
             raise RuntimeError('Incomplete diagnostic report')
         # Do not send related document URIs or code actions to the renderer.
@@ -179,35 +215,45 @@ class Documents:
         return dict(items=[dict({k: d[k] for k in ('range','severity','message','code','tags') if k in d},
                                 quickFix=self._key(d) in fixes) for d in items + check(text, rel, self.dump, disabled=self.disabled, existing=items)])
 
-    def _baseline(self, uri, rel, text, check):
-        cached = self.last_reports.get(uri)
-        if cached and cached[:3] == (check.before["revision"], self.disabled, self.severity):
-            return cached[3]
+    def _release_baseline(self):
         with self.buffer_gate:
-            # Leave time to restore the buffer and return the already checked revision.
-            if self.buffer_users != 1 or check.remaining() <= 1:
-                return None
-            with self._preview_buffer(uri, not self.skip_analyzer):
-                check.deadline -= 1
-                try:
-                    if not self.skip_analyzer:
-                        self._sync(uri, text, force=True)
-                    return [signature(item) for item in self._diagnose(uri, rel, text, check)["items"]]
-                except StaleCheck:
-                    raise
-                except (RuntimeError, OSError):
-                    return None
-                finally:
-                    check.deadline += 1
+            self.cancel_baseline = None
+            self.buffer_gate.notify_all()
 
-    def _remember_report(self, uri, revision, items):
-        # Only disk reports carry an exact revision. Project checks may visit thousands of files.
-        report = (revision, self.disabled, self.severity, [signature(item) for item in items])
-        with self.requests:
-            self.last_reports.pop(uri, None)
-            self.last_reports[uri] = report
-            if len(self.last_reports) > 32:
-                self.last_reports.pop(next(iter(self.last_reports)))
+    def _reserve_baseline(self, check, preview):
+        with self.buffer_gate:
+            if self.cancel_baseline is not None or check.remaining() <= 1:
+                return False
+            self.cancel_baseline = check.cancel = Future()
+            preview.callback(self._release_baseline)
+            # Let the active project check finish, without admitting the next file ahead of us.
+            return self.buffer_gate.wait_for(lambda: self.buffer_users == 1 or check.cancel.done(),
+                                             timeout=min(1, check.remaining() - 1))
+
+    def _baseline(self, uri, rel, text, check):
+        # A disk revision cannot certify the state of other modules and forms. Always recheck.
+        deadline = check.deadline
+        try:
+            with ExitStack() as preview:
+                if not self.skip_analyzer and not self._reserve_baseline(check, preview):
+                    return None
+                if check.remaining() <= 1:
+                    return None
+                check.deadline = min(deadline - 1, time.monotonic() + 2)
+                if not self.skip_analyzer:
+                    check.preview = preview
+                    preview.enter_context(self._preview_buffer(uri, True))
+                    self._sync(uri, text, force=True)
+                items = self._diagnose(uri, rel, text, check)["items"]
+                check.remaining()
+        except StaleCheck:
+            raise
+        except (RuntimeError, OSError):
+            return None
+        finally:
+            check.deadline = deadline
+            check.preview = check.cancel = None
+        return [signature(item) for item in items]
 
     def _check_file(self, uri, rel, path, saved=False, saved_check=None, method=None):
         """MCP checks disk under the document lock. The last LSP buffer may lag even a clean tab."""
@@ -233,6 +279,7 @@ class Documents:
         if not self.skip_analyzer:
             self._sync(uri, text, force=True)
         try:
+            settings = self.disabled, self.severity, self.platform
             result = dict(self._diagnose(uri, rel, text, saved_check), revision=revision, platform=self.platform)
             if bounds:
                 result["methodRange"] = bounds
@@ -242,11 +289,12 @@ class Documents:
                 if before:
                     old = lines(before["text"])
                     previous = self._baseline(uri, rel, old, saved_check)
+                    if settings != (self.disabled, self.severity, self.platform):
+                        previous = None
                     result["baseline"] = previous is not None
                     if previous is not None:
-                        mark_new(old, normalized, previous, result["items"])
+                        mark_new(old, normalized, previous, result["items"], before.get("lineMap"))
                     saved_check.remaining()
-            self._remember_report(uri, revision, result["items"])
             if saved:
                 result["textHash"] = sha256(normalized.encode()).hexdigest()
                 result["lineCount"] = normalized.count("\n") + 1
@@ -287,7 +335,7 @@ class Documents:
         uri = path.as_uri()
         with self.requests:
             lock = self.documents.setdefault(uri, threading.Lock())
-        with lock, self._buffers():
+        with lock, self._buffers(editor=True):
             _, draft = self.versions.get(uri, (0, None))
             if draft is not None and draft.replace("\r\n", "\n") != text.replace("\r\n", "\n"):
                 return {}
@@ -373,7 +421,7 @@ class Documents:
             return dict(skipped=True,items=[])
         preview = body.get('preview') is True and action in (
             'diagnostic', 'hover', 'signatureHelp', 'documentHighlight')
-        with lock, self._buffers(), self._preview_buffer(uri, preview):
+        with lock, self._buffers(editor=action != "checkFile"), self._preview_buffer(uri, preview):
             if action == 'close':
                 self._close_document(uri)
                 if body.get('track'):

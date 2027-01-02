@@ -1,6 +1,7 @@
 """Fragment writes and diagnostics through MCP stdio, the workspace server and the shared writer."""
 
 import codecs
+from concurrent.futures import Future, ThreadPoolExecutor
 from hashlib import sha256
 import json
 import os
@@ -51,6 +52,7 @@ class CheckAfterWrite(McpArea):
         self.assertTrue(reply["saved"])
         self.assertEqual(reply["revision"], reply["check"]["revision"])
         self.assertNotIn("before", reply)
+        self.assertNotIn("lineMap", reply)
         return reply["check"]
 
     def test_deleted_method_declaration_and_semicolon(self):
@@ -74,13 +76,14 @@ class CheckAfterWrite(McpArea):
                                  [self.file.read_text("utf-8-sig"), old])
                 self.assertNotIn(self.uri, self.server.versions)
 
-    def test_shift_duplicates_cache_and_draft(self):
+    def test_shift_duplicates_and_draft(self):
         self.file.write_bytes(b"a\nb\nc")
         self.server.versions[self.uri] = (1, "// draft")
         self.diagnose.side_effect = [
             dict(items=[remark(2, "Unused"), remark(4, "Unused"), remark(4, "Unused")]),
             dict(items=[remark(3, "Unused")]),
             dict(items=[remark(3, "Unused"), remark(5, "Unused"), remark(5, "Unused")]),
+            dict(items=[remark(2, "Unused"), remark(4, "Unused"), remark(4, "Unused")]),
         ]
         result = self.save(WHOLE, source="first\na\nb\nc")
         group, = result["diagnostics"]
@@ -88,8 +91,126 @@ class CheckAfterWrite(McpArea):
         self.assertEqual(self.server.versions[self.uri][1], "// draft")
         result = self.save(EDIT, edits=[dict(startLine=1, endLine=0, newText="// extra")])
         self.assertEqual((result["baseline"], result["shown"], result["hidden"]), (True, 0, 3))
-        self.assertEqual(self.diagnose.call_count, 3)
+        self.assertEqual(self.diagnose.call_count, 4)
+        self.assertEqual(self.diagnose.call_args.args[2], "first\na\nb\nc")
         self.assertEqual(self.server.versions[self.uri][1], "// draft")
+
+    def test_changed_ranges_are_always_visible(self):
+        for tool, args in [
+            (METHOD, dict(action="replace", name="Расчёт", source=method("Расчёт", "А();\nБ();\nВ()\n"))),
+            (EDIT, dict(edits=[dict(startLine=2, endLine=4, newText="А();\nБ();\nВ()")])),
+            (WHOLE, dict(source=method("Расчёт", "А();\nБ();\nВ()\n"))),
+        ]:
+            with self.subTest(tool=tool):
+                self.file.write_bytes(method("Расчёт", "А()\nБ();\nВ();\n").encode())
+                rows = [remark(1, "Spans", 4, end=2), remark(4, "SemicolonPresence", 3),
+                        remark(4, "Style", 3), remark(4, "Warning")]
+                previous = [remark(2, "SemicolonPresence", 3), rows[0], *rows[2:]]
+                self.diagnose.side_effect = [dict(items=rows), dict(items=previous)]
+                result = self.save(tool, **args)
+                self.assertTrue(result["baseline"])
+                self.assertEqual(result["shown"], 4)
+                self.assertEqual({d["code"]: d["line"] for d in result["diagnostics"]},
+                                 {"Spans": 1, "SemicolonPresence": 4, "Style": 4, "Warning": 4})
+                self.assertTrue(all(d["changed"] and "new" not in d for d in result["diagnostics"]))
+
+    def test_distant_edits_and_repeated_messages(self):
+        for tool in (EDIT, WHOLE):
+            with self.subTest(tool=tool):
+                lines = [str(i) for i in range(1, 601)]
+                if tool == EDIT:
+                    lines[10:589] = ["same"] * 579
+                self.file.write_bytes("\n".join(lines).encode())
+                lines[9] = "ten"
+                lines.insert(589, "extra")
+                self.diagnose.side_effect = [
+                    dict(items=[remark(i, "Same") for i in (401, 501, 600)]),
+                    dict(items=[remark(i, "Same") for i in (501, 599)]),
+                ]
+                args = dict(source="\n".join(lines)) if tool == WHOLE else dict(edits=[
+                    dict(startLine=590, endLine=589, newText="extra"), dict(oldText="10\n", newText="ten\n")])
+                result = self.save(tool, **args)
+                row, = result["diagnostics"]
+                self.assertEqual((row["line"], row["new"], result["hidden"]), (401, True, 2))
+                self.assertNotIn("changed", row)
+
+    def test_all_maps_repeated_lines_beyond_the_first_twenty_ranges(self):
+        self.file.write_bytes(b"M\ncall\n" * 100)
+        self.diagnose.side_effect = [dict(items=[remark(270, "Same"), remark(273, "Same")]),
+                                     dict(items=[remark(182, "Same")])]
+        result = self.save(EDIT, edits=[dict(oldText="M", newText="x\ny", all=True)])
+        row, = result["diagnostics"]
+        self.assertEqual((row["line"], row["new"], result["hidden"]), (270, True, 1))
+        self.assertNotIn("changed", row)
+
+    def test_deleted_method_with_separator_keeps_the_right_occurrence(self):
+        self.file.write_bytes((method("Первый", "А();\n") + "\n" + method("Второй", "А();\n")
+                               + "\n" + method("Третий", "А();\n")).encode())
+        self.diagnose.side_effect = [dict(items=[remark(2, "Same"), remark(6, "Same")]),
+                                     dict(items=[remark(6, "Same"), remark(10, "Same")])]
+        result = self.save(METHOD, action="delete", name="Второй")
+        row, = result["diagnostics"]
+        self.assertEqual((row["line"], row["new"], result["hidden"]), (2, True, 1))
+
+    def test_whole_write_cannot_choose_between_duplicate_lines(self):
+        for before, after, old, copies in [
+            ("call\nx\na", "call\ncall\nx\nb", 1, [1, 2]),
+            ("a\nx\ncall", "b\nx\ncall\ncall", 3, [3, 4]),
+        ]:
+            with self.subTest(before=before):
+                self.file.write_bytes(before.encode())
+                self.diagnose.side_effect = [dict(items=[remark(i, "Same") for i in copies]),
+                                             dict(items=[remark(old, "Same")])]
+                result = self.save(WHOLE, source=after)
+                group, = result["diagnostics"]
+                self.assertTrue(group["changed"])
+                self.assertEqual(group["lines"], [[i, 1] for i in copies])
+                self.assertEqual(result["hidden"], 0)
+
+    def test_only_measurement_text_is_ignored_at_the_same_place(self):
+        self.file.write_bytes(b"a\nb\nc")
+        codes = ("MethodSize", "CognitiveComplexity", "CyclomaticComplexity", "UnresolvedName")
+        previous = [remark(1, code, message="Value 250") for code in codes]
+        current = [remark(1, code, message="Value 251") for code in codes]
+        moved = remark(1, "MethodSize", message="Value 251")
+        moved["range"]["start"]["character"] = 1
+        self.diagnose.side_effect = [dict(items=[moved, *current]), dict(items=previous)]
+        result = self.save(EDIT, edits=[dict(startLine=2, endLine=1, newText="extra")])
+        self.assertEqual([(d["code"], d["column"], d["new"]) for d in result["diagnostics"]],
+                         [("UnresolvedName", 1, True), ("MethodSize", 2, True)])
+        self.assertEqual(result["hidden"], 3)
+
+    def test_other_file_can_invalidate_a_disk_report(self):
+        self.file.write_bytes(b"Call()\n// old")
+        other = self.file.with_name("Other.bsl")
+        other.write_bytes(b"Call")
+
+        def report(*args):
+            return dict(items=[] if other.read_bytes() == b"Call" else [remark(1, "UnresolvedBareCall")])
+
+        self.diagnose.side_effect = report
+        page, = self.call(("check_module", self.address))
+        self.assertEqual(page["total"], 0)
+        other.write_bytes(b"Other")
+        result = self.save(EDIT, edits=[dict(oldText="old", newText="new")])
+        self.assertEqual((result["baseline"], result["shown"], result["hidden"]), (True, 0, 1))
+        self.assertEqual(self.diagnose.call_args.args[2], "Call()\n// old")
+
+    def test_settings_change_during_comparison(self):
+        self.file.write_bytes(b"a\nb")
+
+        def report(uri, rel, text, check):
+            if text == "a\nb":
+                setattr(self.server, field, value)
+            return dict(items=[remark(1, "Warning")])
+
+        self.diagnose.side_effect = report
+        for field, value in [("disabled", frozenset({"Style"})), ("severity", {"Style": 2}),
+                             ("platform", dict(version="8.3.25"))]:
+            with self.subTest(field=field):
+                self.file.write_bytes(b"a\nb")
+                result = self.save(WHOLE, source="a\nc")
+                self.assertEqual((result["baseline"], result["shown"]), (False, 1))
 
     def test_deleted_occurrence_does_not_mask_another(self):
         self.file.write_bytes(b"a\nb")
@@ -108,7 +229,7 @@ class CheckAfterWrite(McpArea):
         self.diagnose.side_effect = [dict(items=items), dict(items=items), TimeoutError(), dict(items=items)]
         created = self.save(WHOLE, source="a\nb\nc\nd\ne")
         self.assertEqual((created["baseline"], created["shown"]), (False, 5))
-        # A different revision on disk invalidates the cached report.
+        # The old text times out. Keep the completed check and restore the draft.
         self.file.write_bytes(b"a\nb\nc\nx\ne")
         result = self.save(EDIT, edits=[dict(oldText="e", newText="f")])
         self.assertFalse(result["baseline"])
@@ -132,6 +253,85 @@ class CheckAfterWrite(McpArea):
         self.assertEqual(result["hiddenNew"], 4000 - result["shown"])
         self.assertEqual(result["hiddenBySeverity"]["info"], result["hiddenNew"])
         self.assertIn("check_module", result["hint"])
+
+    def test_long_message_in_the_middle_does_not_stop_the_list(self):
+        self.file.write_bytes(b"old")
+        rows = [remark(i, "Warning", message="x" * 30000 if i == 2 else str(i)) for i in range(1, 53)]
+        self.diagnose.side_effect = [dict(items=rows), dict(items=[]), dict(items=rows)]
+        result = self.save(WHOLE, source="a\n" * 52)
+        self.assertEqual((result["shown"], result["hidden"]), (52, 0))
+        self.assertEqual(result["diagnostics"][-1]["line"], 52)
+        self.assertTrue(result["diagnostics"][1]["truncated"])
+        self.assertEqual(len(result["diagnostics"][1]["message"]), 2000)
+        self.assertIn("check_module", result["hint"])
+        page, = self.call(("check_module", self.address))
+        self.assertEqual(len(page["diagnostics"][1]["message"]), 30000)
+
+    def test_busy_project_check_can_finish_before_the_baseline(self):
+        self.file.write_bytes(b"a\nb")
+        self.diagnose.return_value = dict(items=[remark(1, "Same")])
+        other = self.server._buffers()
+        other.__enter__()
+
+        def finish(predicate, timeout):
+            self.assertFalse(predicate())
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 1)
+            with self.server._buffers(wait=False) as admitted:
+                self.assertFalse(admitted)
+            other.__exit__(None, None, None)
+            return predicate()
+
+        with patch.object(self.server.buffer_gate, "wait_for", side_effect=finish) as waiting:
+            result = self.save(WHOLE, source="a\nc")
+            waiting.assert_called_once()
+        self.assertEqual((result["baseline"], result["shown"]), (True, 0))
+        self.assertEqual(self.server.buffer_users, 0)
+
+    def test_editor_interrupts_only_the_optional_check(self):
+        self.file.write_bytes(b"old")
+        self.server.versions[self.uri] = (1, "// draft")
+        readers = []
+
+        other = self.file.with_name("Other.bsl")
+        other.write_bytes(b"editor")
+
+        def editor():
+            return self.server.assist(dict(action="completion", path=Path(COMMON).with_name(other.name).as_posix(),
+                                           text="editor", line=0, character=0))["result"]
+
+        def report(uri, rel, text, check):
+            if text == "old":
+                readers.append(pool.submit(editor))
+                with self.assertRaises(TimeoutError):
+                    check.result(Future())
+                self.assertTrue(check.cancel.done())
+                raise TimeoutError
+            return dict(items=[remark(1, "Warning")])
+
+        self.diagnose.side_effect = report
+        with ThreadPoolExecutor(max_workers=1) as pool, patch.object(
+                self.server, "_request", side_effect=lambda *args: self.server.versions[self.uri][1]):
+            result = self.save(WHOLE, source="new")
+        self.assertEqual((result["baseline"], result["shown"]), (False, 1))
+        self.assertIn(readers[0].result(), ("new", "// draft"))
+        self.assertEqual(self.server.versions[self.uri][1], "// draft")
+        self.assertEqual(self.server.buffer_users, 0)
+
+    def test_local_rules_run_after_the_temporary_buffer_is_restored(self):
+        self.file.write_bytes(b"old")
+        self.server.pull = True
+        self.diagnose.side_effect = self.server._collect_diagnostics
+        buffers = []
+
+        def local(text, *args, **kwargs):
+            with self.server._buffers(wait=False) as available:
+                buffers.append((text, self.server.versions[self.uri][1], available))
+            return []
+
+        with patch.object(self.server, "_request", return_value=dict(items=[])), patch("module_rules.check", local):
+            self.assertTrue(self.save(WHOLE, source="new")["baseline"])
+        self.assertEqual(buffers, [("new", "new", True), ("old", "new", True)])
 
     def test_previous_text_is_private_and_cancelled_within_deadline(self):
         self.file.write_bytes(b"old")
@@ -160,6 +360,7 @@ class CheckAfterWrite(McpArea):
             result = self.save(WHOLE, source="new")
             waiting.assert_called_once()
         self.assertLess(clocks[1], clocks[0])
+        self.assertLessEqual(clocks[1], 2)
         self.assertLessEqual(clocks[0], 20)
         self.assertEqual([c.kwargs["method"] for c in self.server._send.call_args_list],
                          ["textDocument/didChange", "textDocument/didChange", "textDocument/diagnostic",
@@ -181,9 +382,19 @@ class CheckAfterWrite(McpArea):
         self.assertEqual(result["shown"], 3)
         self.assertEqual(result["diagnostics"][0]["code"], "SemicolonPresence")
         self.assertFalse(any("changed" in d or "new" in d for d in result["diagnostics"]))
+        ranges = [dict(count=1, ranges=[dict(startLine=1, endLine=1)])]
+        self.diagnose.return_value = dict(items=items)
+        with patch.object(app, "module_update", return_value=(b"z", {"edits": ranges})):
+            legacy = self.save(EDIT, edits=[dict(oldText="y", newText="z")])
+        self.assertFalse(legacy["baseline"])
+        self.assertEqual(legacy["shown"], 3)
+        self.diagnose.assert_called_once()
         self.diagnose.return_value = dict(items=[remark(1, "ParseError", 1, message="x" * 21000)] + items)
         options = dict(self.address, important=True)
-        page, tail = self.call(("check_module", options), ("check_module", dict(options, offset=1)))
+        full, page, tail = self.call(("check_module", options), ("check_module", dict(options, limit=1)),
+                                     ("check_module", dict(options, offset=1)))
+        self.assertEqual([d["code"] for d in full["diagnostics"]], ["ParseError", "SemicolonPresence", "Warning"])
+        self.assertIsNone(full["nextOffset"])
         self.assertLess(len(json.dumps(page)), 20000)
         self.assertTrue(page["diagnostics"][0]["truncated"])
         self.assertEqual(page["nextOffset"], 1)
@@ -195,9 +406,10 @@ class CheckAfterWrite(McpArea):
         from base64 import b64decode
         lines = [str(i) for i in range(20000)]
         edited = [line if i % 2 else "x" for i, line in enumerate(lines)]
-        with patch("module_edits.SequenceMatcher", side_effect=AssertionError):
+        with patch("difflib.SequenceMatcher", side_effect=AssertionError):
             bits = b64decode(changed_lines("\n".join(lines).encode(), "\n".join(edited + ["end"])))
-        self.assertEqual(sum(b.bit_count() for b in bits), 20001)
+        self.assertEqual(sum(b.bit_count() for b in bits), 10001)
+        self.assertTrue(all(bool(bits[i // 8] & (1 << (i % 8))) == bool(i % 2) for i in range(1, 20002)))
 
 
 @unittest.skipUnless(all(any((p / "node_modules" / package / "package.json").is_file() for p in (APP, *APP.parents))
@@ -562,6 +774,7 @@ class EditModuleSource(McpArea):
         with patch.object(bsl_service.LanguageServer, "assist", return_value=dict(state="busy")):
             result = self.change(dict(oldText="x", newText="y", all=True), check=True)
             args = self.retry_args(result)
+            self.assertNotIn("этим модулем", result["check"]["message"])
             self.assertFalse(result["check"]["baseline"])
             self.assertEqual(args, dict(self.address, important=True))
             self.assertLess(len(result["check"]["message"]), 250)

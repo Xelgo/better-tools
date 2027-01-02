@@ -408,8 +408,8 @@ class LanguageServer(Documents):
         self.serial = 0
         self.versions = {}
         self.reports = {}
-        self.last_reports = {}
-        self.buffer_gate = threading.Lock()
+        self.buffer_gate = threading.Condition()
+        self.cancel_baseline = None
         self.buffer_users = 0
         self.document_serial = 0
         self.pull = False

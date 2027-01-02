@@ -293,7 +293,9 @@ async function save(api, { projectName, modulePath, revision, check }, change) {
     ...(saved.edits && { edits: saved.edits }),
     ...(saved.externalBuild && { build: saved.externalBuild }) };
   if (!check) return result;
-  const before = !doc.missing && doc.revision === revision ? { revision, text: doc.text } : undefined;
+  // An older reader may know the resulting ranges but not which original lines survived.
+  const before = !doc.missing && doc.revision === revision && ("text" in change || saved.lineMap)
+    ? { revision, text: doc.text, lineMap: saved.lineMap } : undefined;
   return checkSaved(api, path, result, change.method?.action, saved.changedLines, projectName, before);
 }
 
