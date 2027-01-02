@@ -933,6 +933,10 @@ class Handler(WebFileHandler):
             if not self.server.mcp_enabled:
                 raise ValueError(tr("MCP отключён в настройках рабочей области."))
             return workspace_mcp.client_config(Path(workspace.state["workspacePath"]), self.server.server_port)
+        if path == '/api/mcp-tools':
+            with workspace_mcp.settings_db(workspace.home) as db:
+                key = root_key(Path(workspace.state["workspacePath"]))
+                return dict(disabled=workspace_mcp.disabled_tools(db, key))
         if path=='/api/compare-progress':
             return workspace.compare_progress or {}
         if path=='/api/progress':
@@ -1638,7 +1642,7 @@ class Handler(WebFileHandler):
                         dump, _, _ = self.server.workspace.resolve(rel or 'Configuration.xml')
                     payload = (dump.subsystem_synonyms(self.server.writer, ('CommonPicture',))
                                if path == '/api/picture-synonyms' else dump.subsystem_synonyms(self.server.writer))
-                elif path in ('/api/workspace','/api/progress','/api/external-build','/api/compare-progress','/api/modules'):
+                elif path in ('/api/workspace','/api/progress','/api/external-build','/api/compare-progress','/api/modules','/api/mcp-tools'):
                     payload = self.api(path,rel)
                 else:
                     with self.server.writer:

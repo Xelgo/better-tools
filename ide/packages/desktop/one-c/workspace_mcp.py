@@ -309,6 +309,13 @@ def allowed(db, key, action, default=False):
     return row == (1,) if row else default
 
 
+def disabled_tools(db, key):
+    """Only the tools that the person has turned off are stored, so a new tool of a later version is on."""
+    return [name for name, in db.execute(
+        "SELECT substr(action, 6) FROM mcp_permissions "
+        "WHERE workspace = ? AND action GLOB 'tool:*' AND allowed = 0 ORDER BY action", (key,))]
+
+
 def settings(root, port=None, enabled=None, *, hash_threads=None, designer_password_in_args=None, forget=False, create=False):
     key = root_key(root)
     with settings_db(profile()) as db:
@@ -342,5 +349,6 @@ def settings(root, port=None, enabled=None, *, hash_threads=None, designer_passw
                 db.execute("INSERT INTO designer_password_args VALUES (?)" if in_args else
                            "DELETE FROM designer_password_args WHERE workspace = ?", (key,))
         permissions = {action: allowed(db, key, action) for action in ("debugStart", "terminateSessions")}
+        tools = disabled_tools(db, key)
     return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads, designerPasswordInArgs=in_args,
-                mcpPermissions=permissions)
+                mcpPermissions=permissions, mcpDisabledTools=tools)

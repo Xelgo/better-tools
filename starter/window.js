@@ -23,6 +23,8 @@ let pathSeparator = "\\";
 let pending = false;
 let unconfirmed;
 let savedSettings;
+// The MCP tools that the person has switched in the open dialog: name to on or off.
+let switchedTools;
 let deletedVersion;
 let info = { versions: [], releases: [] };
 const manager = $("#versions");
@@ -128,6 +130,7 @@ function displaySummary() {
 function chooseVersion(version) {
   if (!edit.open) return manage("useVersion", { version, path: selected });
   $("#ideVersion").value = version;
+  fillTools();
   updates.close();
   manager.close();
 }
@@ -352,7 +355,10 @@ async function manage(action, data) {
       render();
       displaySummary();
       if (updates.open) displayPackages();
-      if (edit.open) fillVersions($("#ideVersion").value);
+      if (edit.open) {
+        fillVersions($("#ideVersion").value);
+        fillTools();
+      }
       if (result.refreshed && !info.releases.length) outcome = tr("Доступных выпусков нет.");
       if (action === "directory") outcome = tr("Установленные версии остались на прежних местах.");
     }
@@ -826,6 +832,66 @@ function showEditor(create) {
   openEditor(true);
 }
 
+// The tools of the IDE that will open the workspace. An IDE without the list keeps only the two permissions.
+function fillTools() {
+  const sections = info.mcpTools?.[activeIDE()]?.sections ?? [];
+  const debug = $("#mcpDebugStart").parentElement;
+  const sessions = $("#mcpTerminateSessions").parentElement;
+  // Back to their place first: the sections that hold them are built again.
+  $("#mcpPermissions").append(debug, sessions);
+  const permissions = { debugStart: debug, terminateSessions: sessions };
+  $("#mcpSections").replaceChildren(...sections.map((section) => toolSection(section, permissions[section.permission])));
+  $("#mcpTools").hidden = !sections.length;
+}
+
+function toolSection(section, permission) {
+  const title = (item) => (locale === "en" && item.en) || item.title;
+  const off = new Set(creating ? [] : savedSettings.mcpDisabledTools);
+  const node = (tag, ...children) => {
+    const element = document.createElement(tag);
+    element.append(...children);
+    return element;
+  };
+  const checkbox = () => Object.assign(document.createElement("input"), { type: "checkbox" });
+  const all = checkbox();
+  all.setAttribute("aria-label", title(section));
+  const count = node("span");
+  const boxes = [];
+  const rows = section.tools.map((tool) => {
+    const box = checkbox();
+    box.value = tool.name;
+    box.checked = switchedTools[tool.name] ?? !off.has(tool.name);
+    boxes.push(box);
+    const label = node("label", box, node("span", title(tool)));
+    label.className = "check";
+    label.title = tool.name;
+    if (tool.changes) label.append(node("small", tr("изменяет")));
+    return label;
+  });
+  const update = () => {
+    const on = boxes.filter((box) => box.checked).length;
+    all.checked = on === boxes.length;
+    all.indeterminate = on > 0 && on < boxes.length;
+    count.textContent = on + "/" + boxes.length;
+  };
+  const turn = (box, on) => {
+    box.checked = switchedTools[box.value] = on;
+  };
+  all.onchange = () => {
+    for (const box of boxes) turn(box, all.checked);
+    update();
+  };
+  for (const box of boxes) box.onchange = () => {
+    turn(box, box.checked);
+    update();
+  };
+  update();
+  const details = node("details", node("summary", title(section), count), ...(permission ? [permission] : []), ...rows);
+  const element = node("div", all, details);
+  element.className = "toolSection";
+  return element;
+}
+
 function updateMcp() {
   const enabled = $("#mcpEnabled").checked;
   const port = $("#mcpPort");
@@ -867,6 +933,8 @@ function openEditor(create) {
   edit.querySelector(".error").textContent = "";
   preview();
   edit.showModal();
+  switchedTools = {};
+  fillTools();
   $("#name").select();
 }
 
@@ -912,6 +980,7 @@ for (const button of document.querySelectorAll(".cancel")) {
 }
 $("#name").oninput = $("#parent").oninput = preview;
 $("#mcpEnabled").onchange = $("#mcpPort").oninput = updateMcp;
+$("#ideVersion").onchange = fillTools;
 $("#copyMcp").onclick = () => command("copyMcp");
 $("form").onsubmit = (event) => {
   event.preventDefault();
@@ -928,6 +997,7 @@ $("form").onsubmit = (event) => {
       debugStart: $("#mcpDebugStart").checked,
       terminateSessions: $("#mcpTerminateSessions").checked,
     },
+    mcpTools: $("#mcpTools").hidden ? {} : switchedTools,
   });
 };
 $("#confirm").onclick = async (event) => {

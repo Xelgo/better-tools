@@ -1,0 +1,107 @@
+{
+  "always": ["get_current_workspace", "list_projects", "get_tool_guide", "get_server_status"],
+  "sections": [
+    {"title": "Область и проекты", "en": "Workspace and projects", "tools": [
+      {"name": "list_workspaces", "title": "Список рабочих областей", "en": "List workspaces"},
+      {"name": "refresh_workspace", "title": "Обновить навигатор", "en": "Refresh the navigator"},
+      {"name": "add_project_to_workspace", "title": "Подключить исходники к области", "en": "Add sources to the workspace", "changes": true},
+      {"name": "open_in_editor", "title": "Открыть в редакторе IDE", "en": "Open in the IDE editor"},
+      {"name": "create_external_folder", "title": "Создать папку внешних отчётов и обработок", "en": "Create a folder of external reports and processors", "changes": true},
+      {"name": "create_extension_project", "title": "Создать проект расширения", "en": "Create an extension project", "changes": true},
+      {"name": "get_extension_properties", "title": "Свойства расширения", "en": "Extension properties"},
+      {"name": "get_external_build_status", "title": "Статус сборки внешнего объекта", "en": "Build status of an external object"},
+      {"name": "convert_xml_sources", "title": "Перевести XML в другой формат", "en": "Convert XML to another format", "changes": true}
+    ]},
+    {"title": "Метаданные", "en": "Metadata", "tools": [
+      {"name": "get_metadata_catalog", "title": "Виды объектов и их состав", "en": "Object kinds and their parts"},
+      {"name": "get_metadata_objects", "title": "Список объектов", "en": "List objects"},
+      {"name": "get_metadata_details", "title": "Свойства объектов", "en": "Object details"},
+      {"name": "get_configuration_properties", "title": "Свойства конфигурации", "en": "Configuration properties"},
+      {"name": "set_configuration_properties", "title": "Изменить свойства конфигурации", "en": "Set configuration properties", "changes": true},
+      {"name": "create_metadata", "title": "Создать объект или элемент", "en": "Create an object or its part", "changes": true},
+      {"name": "create_external_member", "title": "Создать внешний отчёт или обработку", "en": "Create an external report or processor", "changes": true},
+      {"name": "borrow_metadata", "title": "Добавить объект в расширение", "en": "Add an object to an extension", "changes": true},
+      {"name": "modify_metadata", "title": "Изменить свойства объекта", "en": "Modify an object", "changes": true},
+      {"name": "apply_metadata_changes", "title": "Пакет изменений метаданных", "en": "A batch of metadata changes", "changes": true},
+      {"name": "review_object_removal", "title": "Проверить удаление объекта", "en": "Review an object removal"},
+      {"name": "remove_metadata_object", "title": "Удалить объект", "en": "Remove an object", "changes": true},
+      {"name": "review_attribute_removal", "title": "Проверить удаление реквизита", "en": "Review an attribute removal"},
+      {"name": "remove_object_attribute", "title": "Удалить реквизит", "en": "Remove an attribute", "changes": true},
+      {"name": "review_attribute_rename", "title": "Проверить переименование реквизита", "en": "Review an attribute rename"},
+      {"name": "rename_object_attribute", "title": "Переименовать реквизит", "en": "Rename an attribute", "changes": true},
+      {"name": "reorder_enum_values", "title": "Переставить значения перечисления", "en": "Reorder enumeration values", "changes": true},
+      {"name": "reorder_tabular_section_columns", "title": "Переставить колонки табличной части", "en": "Reorder tabular section columns", "changes": true},
+      {"name": "get_common_picture", "title": "Читать общую картинку", "en": "Read a common picture"},
+      {"name": "set_common_picture", "title": "Заменить общую картинку", "en": "Replace a common picture", "changes": true}
+    ]},
+    {"title": "Модули", "en": "Modules", "tools": [
+      {"name": "list_modules", "title": "Список модулей", "en": "List modules"},
+      {"name": "get_module_structure", "title": "Процедуры и функции модуля", "en": "Procedures and functions of a module"},
+      {"name": "search_methods", "title": "Найти методы", "en": "Search methods"},
+      {"name": "read_methods", "title": "Читать методы", "en": "Read methods"},
+      {"name": "read_module_source", "title": "Читать модуль", "en": "Read a module"},
+      {"name": "write_module_source", "title": "Записать модуль целиком", "en": "Write a whole module", "changes": true},
+      {"name": "edit_module_method", "title": "Изменить метод", "en": "Edit a method", "changes": true},
+      {"name": "edit_module_source", "title": "Изменить фрагменты модуля", "en": "Edit fragments of a module", "changes": true}
+    ]},
+    {"title": "Поиск и справка", "en": "Search and help", "tools": [
+      {"name": "search_in_code", "title": "Поиск по коду", "en": "Search in code"},
+      {"name": "find_definition", "title": "Перейти к объявлению метода", "en": "Find a definition"},
+      {"name": "find_usages", "title": "Найти использования", "en": "Find usages"},
+      {"name": "get_syntax_help", "title": "Синтакс-помощник", "en": "Syntax help"}
+    ]},
+    {"title": "Проверка", "en": "Checks", "tools": [
+      {"name": "get_project_problems", "title": "Замечания проекта", "en": "Project problems"},
+      {"name": "check_module", "title": "Проверить модуль", "en": "Check a module"},
+      {"name": "check_object", "title": "Проверить объект", "en": "Check an object"},
+      {"name": "validate_configuration", "title": "Проверить загрузку конфигурации", "en": "Check that the configuration loads"},
+      {"name": "get_configuration_validation", "title": "Результат проверки загрузки", "en": "Result of the loading check"}
+    ]},
+    {"title": "Формы", "en": "Forms", "tools": [
+      {"name": "get_form_layout_snapshot", "title": "Читать структуру формы", "en": "Read the layout of a form"},
+      {"name": "add_form_element", "title": "Добавить элемент формы", "en": "Add a form element", "changes": true},
+      {"name": "add_form_fields", "title": "Добавить поля формы", "en": "Add form fields", "changes": true},
+      {"name": "move_form_element", "title": "Переместить элемент формы", "en": "Move a form element", "changes": true},
+      {"name": "remove_form_elements", "title": "Убрать элементы формы", "en": "Remove form elements", "changes": true},
+      {"name": "copy_form_group", "title": "Копировать группу формы", "en": "Copy a form group", "changes": true},
+      {"name": "rename_form_group", "title": "Переименовать группу формы", "en": "Rename a form group", "changes": true},
+      {"name": "form_element_properties", "title": "Свойства элементов формы", "en": "Properties of form elements", "changes": true},
+      {"name": "form_command_tooltip", "title": "Подсказка команды формы", "en": "Tooltip of a form command", "changes": true},
+      {"name": "form_dynamic_list", "title": "Динамический список", "en": "Dynamic list", "changes": true},
+      {"name": "bind_form_command", "title": "Назначить команду кнопке", "en": "Bind a command to a button", "changes": true},
+      {"name": "bind_form_event", "title": "Назначить обработчик события", "en": "Bind an event handler", "changes": true},
+      {"name": "refresh_form", "title": "Обновить заимствованную форму", "en": "Refresh a borrowed form", "changes": true}
+    ]},
+    {"title": "СКД и макеты", "en": "Data composition and templates", "tools": [
+      {"name": "read_dcs", "title": "Читать СКД", "en": "Read a data composition schema"},
+      {"name": "edit_dcs", "title": "Изменить СКД", "en": "Edit a data composition schema", "changes": true},
+      {"name": "create_external_report_dcs", "title": "Создать СКД внешнего отчёта", "en": "Create the schema of an external report", "changes": true},
+      {"name": "read_sheet_template", "title": "Читать табличный макет", "en": "Read a spreadsheet template"},
+      {"name": "edit_sheet_template", "title": "Изменить табличный макет", "en": "Edit a spreadsheet template", "changes": true}
+    ]},
+    {"title": "Права и подсистемы", "en": "Rights and subsystems", "tools": [
+      {"name": "get_role_rights", "title": "Читать права роли", "en": "Read role rights"},
+      {"name": "edit_role_rights", "title": "Изменить права роли", "en": "Edit role rights", "changes": true},
+      {"name": "list_subsystems", "title": "Список подсистем", "en": "List subsystems"},
+      {"name": "get_subsystem_memberships", "title": "Подсистемы объекта", "en": "Subsystems of an object"},
+      {"name": "set_subsystem_memberships", "title": "Изменить состав подсистем", "en": "Change subsystem membership", "changes": true}
+    ]},
+    {"title": "База данных", "en": "Database", "permission": "terminateSessions", "tools": [
+      {"name": "import_infobase", "title": "Импортировать файловую базу", "en": "Import a file infobase", "changes": true},
+      {"name": "get_infobase_import", "title": "Состояние импорта базы", "en": "State of the infobase import"},
+      {"name": "update_database", "title": "Обновить базу", "en": "Update the database", "changes": true},
+      {"name": "resolve_database_update", "title": "Ответить на вопрос обновления", "en": "Answer a question of the update", "changes": true},
+      {"name": "get_database_update", "title": "Состояние обновления базы", "en": "State of the database update"},
+      {"name": "get_database_difference", "title": "Различия базы и исходников", "en": "Differences of the database"},
+      {"name": "dump_configuration", "title": "Выгрузить CF или CFE", "en": "Dump CF or CFE", "changes": true},
+      {"name": "get_configuration_dump", "title": "Состояние выгрузки CF или CFE", "en": "State of the CF or CFE dump"}
+    ]},
+    {"title": "Отладка", "en": "Debugging", "permission": "debugStart", "tools": [
+      {"name": "debug_start", "title": "Запустить отладку", "en": "Start debugging", "changes": true},
+      {"name": "debug_stop", "title": "Остановить свою отладку", "en": "Stop own debugging", "changes": true},
+      {"name": "debug_read", "title": "Читать состояние и значения", "en": "Read the state and values"},
+      {"name": "debug_control", "title": "Продолжить или сделать шаг", "en": "Continue or step", "changes": true},
+      {"name": "debug_breakpoints", "title": "Точки останова", "en": "Breakpoints", "changes": true}
+    ]}
+  ]
+}

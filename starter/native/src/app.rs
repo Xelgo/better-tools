@@ -35,6 +35,37 @@ pub fn parse(s: &str) -> Option<[u32; 3]> {
     }
     parts.next().is_none().then_some(numbers)
 }
+/// The files of an IDE that lie next to its program.
+fn resources(exe: &Path) -> Option<PathBuf> {
+    let folder = if cfg!(target_os = "macos") {
+        "../Resources/app/one-c"
+    } else {
+        "resources/app/one-c"
+    };
+    Some(exe.parent()?.join(folder))
+}
+/// The MCP tools of an IDE by sections. None for an older IDE and for a broken file.
+fn catalogue(exe: &Path) -> Option<Value> {
+    let data = std::fs::read(resources(exe)?.join("mcp_tools.json")).ok()?;
+    let found: Value = serde_json::from_slice(&data).ok()?;
+    let named = |v: &Value| v["title"].is_string();
+    let whole = found["sections"].as_array()?.iter().all(|section| {
+        named(section)
+            && section["tools"].as_array().is_some_and(|tools| {
+                tools
+                    .iter()
+                    .all(|tool| named(tool) && tool["name"].is_string())
+            })
+    });
+    whole.then_some(found)
+}
+/// The checkboxes of the tools that the person has switched in the dialog.
+fn switched(choice: &Value) -> Vec<(String, bool)> {
+    let pairs = choice.as_object().into_iter().flatten();
+    pairs
+        .filter_map(|(name, on)| Some((name.clone(), on.as_bool()?)))
+        .collect()
+}
 fn choose<'a>(preferred: &str, versions: &[&'a str]) -> Option<&'a str> {
     if let Some(want) = parse(preferred) {
         if let Some(v) = versions.iter().rev().find(|v| parse(v) >= Some(want)) {
@@ -253,8 +284,13 @@ impl App {
         let versions = self.versions();
         let mut resolved = json!({});
         let mut paths = json!({});
+        let mut tools = json!({});
         for v in &versions {
-            paths[*v] = json!(Path::new(text(&self.apps["ide"][*v])).parent());
+            let exe = Path::new(text(&self.apps["ide"][*v]));
+            paths[*v] = json!(exe.parent());
+            if let Some(found) = catalogue(exe) {
+                tools[*v] = found;
+            }
         }
         for row in &self.cat.entries {
             let pref = text(&row["ideVersion"]);
@@ -265,7 +301,7 @@ impl App {
         let update = self.update().map(|_| &self.apps["update"]);
         json!({"packaged":true,"starterVersion":self.release.unwrap_or(env!("CARGO_PKG_VERSION")),
             "directory":self.apps["directory"],
-            "source":self.source,"versions":versions,"resolved":resolved,"paths":paths,
+            "source":self.source,"versions":versions,"resolved":resolved,"paths":paths,"mcpTools":tools,
             "releases":self.releases,"update":update})
     }
     fn list(&self, selected: Option<&Path>) -> Value {
@@ -290,14 +326,9 @@ impl App {
         let row = self.cat.index(root).map(|i| self.cat.entries[i].clone());
         let exe = self.ide(&row.unwrap_or_default());
         let exe = exe.context(tr!("Сначала установите IDE."))?;
-        let script =
-            exe.parent()
-                .context(tr!("Не найден каталог IDE"))?
-                .join(if cfg!(target_os = "macos") {
-                    "../Resources/app/one-c/mcp.mjs"
-                } else {
-                    "resources/app/one-c/mcp.mjs"
-                });
+        let script = resources(&exe)
+            .context(tr!("Не найден каталог IDE"))?
+            .join("mcp.mjs");
         areas::config(&self.cat.home, root, &dunce::canonicalize(script)?)
     }
     pub fn launch(&mut self, p: &Path) -> Result<Value> {
@@ -545,6 +576,7 @@ impl App {
                 options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
                 options.debug_start = d["mcpPermissions"]["debugStart"].as_bool();
                 options.terminate_sessions = d["mcpPermissions"]["terminateSessions"].as_bool();
+                options.tools = switched(&d["mcpTools"]);
                 areas::create(&self.cat.home, &dir, &options)?;
                 folders.record(&dir);
                 self.cat.add(&dir, version)?;
@@ -576,6 +608,7 @@ impl App {
                         options.debug_start = d["mcpPermissions"]["debugStart"].as_bool();
                         options.terminate_sessions =
                             d["mcpPermissions"]["terminateSessions"].as_bool();
+                        options.tools = switched(&d["mcpTools"]);
                         areas::settings(&self.cat.home, path, &options)?;
                         let mut next = self.cat.entries.clone();
                         next[index]["name"] = json!(name);
@@ -740,6 +773,31 @@ mod tests {
     }
 
     #[test]
+    fn catalogue_of_an_ide_may_be_missing_or_broken() {
+        let folder = tempfile::tempdir().unwrap();
+        let exe = folder.path().join("app").join("ide");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        let file = resources(&exe).unwrap();
+        std::fs::create_dir_all(&file).unwrap();
+        let file = file.join("mcp_tools.json");
+        assert_eq!(catalogue(&exe), None);
+        for broken in [
+            "",
+            "{",
+            "[]",
+            "{\"sections\":{}}",
+            "{\"sections\":[{\"title\":\"A\"}]}",
+            "{\"sections\":[{\"title\":\"A\",\"tools\":[{\"name\":1,\"title\":\"B\"}]}]}",
+        ] {
+            std::fs::write(&file, broken).unwrap();
+            assert_eq!(catalogue(&exe), None, "{broken}");
+        }
+        let whole = json!({"sections":[{"title":"A","tools":[{"name":"b","title":"B"}]}]});
+        std::fs::write(&file, whole.to_string()).unwrap();
+        assert_eq!(catalogue(&exe), Some(whole));
+    }
+
+    #[test]
     fn workspace_from_first_to_last_day() {
         let folder = tempfile::tempdir().unwrap();
         let home = dunce::canonicalize(folder.path()).unwrap();
@@ -776,6 +834,16 @@ mod tests {
         assert_eq!(changed["mcpPermissions"]["debugStart"], true);
         assert_eq!(changed["mcpPermissions"]["terminateSessions"], false);
         assert_eq!(changed["port"], saved["port"]);
+        let mut form = json!({"path":root,"name":"Имя","port":port,"hashThreads":"5"});
+        form["mcpTools"] = json!({"write_module_source":false,"later_tool":false,"debug_start":false});
+        read("settings", form.clone());
+        // A name that the dialog does not send keeps its state.
+        form["mcpTools"] = json!({"write_module_source":true});
+        read("settings", form);
+        assert_eq!(
+            read("readSettings", json!({"path":root}))["mcpDisabledTools"],
+            json!(["debug_start", "later_tool"])
+        );
         assert_eq!(
             (&changed["hashThreads"], &changed["enabled"]),
             (&json!(5), &json!(false))

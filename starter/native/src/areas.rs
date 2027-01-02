@@ -28,6 +28,8 @@ pub struct Options {
     pub designer_password_in_args: Option<bool>,
     pub debug_start: Option<bool>,
     pub terminate_sessions: Option<bool>,
+    /// The MCP tools that the person has turned on or off. The others keep their state.
+    pub tools: Vec<(String, bool)>,
 }
 impl Options {
     /// The arguments of workspace.py.
@@ -400,9 +402,26 @@ fn save(home: &Path, root: &Path, options: &Options, create: bool) -> Result<Val
             )?;
             permissions[action] = json!(allowed);
         }
+        // Only the names turned off are stored, like in workspace_mcp.py.
+        for (name, on) in &options.tools {
+            let sql = if *on {
+                "DELETE FROM mcp_permissions WHERE workspace = ? AND action = ?"
+            } else {
+                "INSERT OR REPLACE INTO mcp_permissions (workspace, action, allowed) VALUES (?, ?, 0)"
+            };
+            db.execute(sql, (&key, format!("tool:{name}")))?;
+        }
+        let disabled = db
+            .prepare(
+                "SELECT substr(action, 6) FROM mcp_permissions \
+                 WHERE workspace = ? AND action GLOB 'tool:*' AND allowed = 0 ORDER BY action",
+            )?
+            .query_map([&key], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
         Ok(
             json!({"workspacePath":root.to_string_lossy(),"port":port,"enabled":enabled,
-            "hashThreads":threads,"designerPasswordInArgs":requested,"mcpPermissions":permissions}),
+            "hashThreads":threads,"designerPasswordInArgs":requested,"mcpPermissions":permissions,
+            "mcpDisabledTools":disabled}),
         )
     })
 }

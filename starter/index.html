@@ -96,8 +96,15 @@
         <input id="mcpPort" type="number" min="1" max="65535" step="1" placeholder="Авто" aria-describedby="mcpHint">
       </div>
       <p id="mcpHint"></p>
-      <label class="check"><input id="mcpDebugStart" type="checkbox"><span id="mcpDebugLabel"></span></label>
-      <label class="check"><input id="mcpTerminateSessions" type="checkbox"><span id="mcpSessionsLabel"></span></label>
+      <div id="mcpPermissions">
+        <label class="check"><input id="mcpDebugStart" type="checkbox"><span id="mcpDebugLabel"></span></label>
+        <label class="check"><input id="mcpTerminateSessions" type="checkbox"><span id="mcpSessionsLabel"></span></label>
+      </div>
+      <div id="mcpTools" role="group" aria-labelledby="mcpToolsTitle" aria-describedby="mcpToolsHint" hidden>
+        <strong id="mcpToolsTitle">Инструменты MCP</strong>
+        <p id="mcpToolsHint">Изменения вступят в силу после переподключения MCP-клиента.</p>
+        <div id="mcpSections"></div>
+      </div>
       <button id="copyMcp" type="button" aria-live="polite">Скопировать JSON для MCP</button>
       <div class="foot">
         <div class="error" role="alert"></div>

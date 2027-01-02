@@ -23,6 +23,7 @@ import { registerPictureWriteTool } from "./mcpPictureWrite.mjs";
 import { registerSheetTemplateTools } from "./mcpSheetTemplate.mjs";
 import { registerModuleEdits, writeOptions } from "./mcpModuleEdits.mjs";
 import { registerAttributeRename } from "./mcpAttributeRename.mjs";
+import { checkTurnedOff, toolsStatus, turnedOff } from "./mcpSections.mjs";
 import {
   borrowMetadata,
   changedObjectProject,
@@ -59,6 +60,7 @@ function tool(name, description, schema, fn, findScope = mainProject, annotation
   if (metadataOnly && !metadataTools.has(name)) return;
   // Remote callers share a single stdio owner. The proxy supplies no agent identity.
   if (sharedAdapter && (name === "debug_start" || name === "debug_stop")) return;
+  if (turnedOff(name)) return;
   const createsProject = ["create_external_folder", "create_external_member", "create_extension_project", "import_infobase"].includes(name);
   const inputSchema = z.strictObject({
     ...(createsProject ? {
@@ -180,6 +182,7 @@ tool(
   "Назначение и параметры инструмента.",
   { toolName: z.string() },
   ({ toolName }) => {
+    checkTurnedOff(toolName);
     if (!guides.has(toolName)) throw Error("Нет инструмента");
     return guides.get(toolName);
   },
@@ -191,7 +194,7 @@ tool(
   {},
   async () => {
     const { projects, versions } = await api("workspace");
-    return { project: mainConfiguration(projects), versions, tools: [...guides.keys()] };
+    return { project: mainConfiguration(projects), versions, tools: [...guides.keys()], ...toolsStatus() };
   },
   false,
 );

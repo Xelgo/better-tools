@@ -303,6 +303,19 @@ p { line-height: 1.5; margin: 8px 0 0; user-select: text; }
 .hashing span { margin-right: auto; color: var(--muted); }
 dialog .hashing #hashThreads, dialog .mcp #mcpPort { width: 92px; margin: 0; }
 #copyMcp { margin-top: 10px; }
+/* Keeps the focused control above the buttons. */
+#edit { scroll-padding-bottom: 90px; }
+#mcpTools { margin-top: 14px; }
+#mcpTools strong { font-weight: 500; }
+#mcpToolsHint { margin-top: 2px; color: var(--muted); font-size: 13px; }
+/* The list scrolls by itself, so the rest of the dialog stays near. */
+#mcpSections { max-height: max(34vh, 110px); overflow: auto; scrollbar-width: thin; margin-top: 6px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.toolSection { display: flex; align-items: flex-start; gap: 8px; padding-block: 2px; }
+.toolSection > input { flex-shrink: 0; margin: 3px 0 0; height: 16px; width: 16px; accent-color: var(--accent); }
+.toolSection details { flex: 1; min-width: 0; }
+.toolSection summary { cursor: pointer; line-height: 22px; }
+.toolSection :is(summary span, small) { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 400; }
+#mcpSections .check { margin-top: 6px; font-weight: 400; }
 
 #versions, #updates { width: min(560px, 96vw); max-width: 96vw; overflow: hidden; }
 :is(#versions, #updates)[open] { display: flex; flex-direction: column; }

@@ -7,6 +7,14 @@ from playwright.sync_api import expect
 import test_starter_analyzer as starter
 
 NOW = 1_700_000_000_000
+# A short catalogue of MCP tools, like mcp_tools.json of an IDE.
+TOOLS = dict(sections=[
+    dict(title="Модули", en="Modules", tools=[
+        dict(name="read_module_source", title="Читать модуль", en="Read a module"),
+        dict(name="write_module_source", title="Записать модуль", en="Write a module", changes=True)]),
+    dict(title="Отладка", en="Debugging", permission="debugStart",
+         tools=[dict(name="debug_read", title="Читать состояние", en="Read the state")]),
+])
 AREAS = [dict(path=f"/home/user/areas/{name}", name=name, pinned=n == 0, lastUsed=NOW - n * 10 ** 9, ideVersion=version)
          for n, (name, version) in enumerate((("Торговля", ""), ("Зарплата и кадры", "1.0.9"), ("Бухгалтерия", "1.0.8"),
                                               ("Документооборот", ""), ("Обмен с сайтом", ""), ("Склад", ""),
@@ -198,6 +206,97 @@ class Look(starter.Window):
         self.page.click("#create")
         expect(option).not_to_be_checked()
         expect(sessions).not_to_be_checked()
+
+    def open_settings(self, **settings):
+        self.page.click("#settings")
+        self.reply(self.request("readSettings"),
+                   settings=dict(dict(hashThreads=16, enabled=True, port=4100), **settings))
+
+    def section(self, title):
+        return self.page.locator(".toolSection").filter(has=self.page.locator("summary", has_text=title))
+
+    def test_mcp_tools(self):
+        info = dict(INFO, mcpTools={"1.0.10": TOOLS})
+        self.list(AREAS, info)
+        self.open_settings(mcpPermissions=dict(debugStart=False, terminateSessions=True),
+                           mcpDisabledTools=["write_module_source", "later_tool"])
+        all_modules = self.page.get_by_role("checkbox", name="Модули", exact=True)
+        read = self.page.get_by_role("checkbox", name="Читать модуль")
+        write = self.page.get_by_role("checkbox", name="Записать модуль")
+        debug = self.page.get_by_label("Разрешить агентам MCP запускать отладку")
+        mixed = lambda: all_modules.evaluate("e => e.indeterminate")
+        # Sections are folded.
+        expect(read).to_be_hidden()
+        expect(debug).to_be_hidden()
+        self.assertTrue(mixed())
+        self.assertFalse(self.page.get_by_role("checkbox", name="Отладка", exact=True).evaluate("e => e.indeterminate"))
+        expect(self.section("Модули").locator("summary")).to_contain_text("1/2")
+        self.section("Модули").locator("summary").press("Enter")
+        expect(read).to_be_checked()
+        expect(write).not_to_be_checked()
+        expect(self.section("Модули").locator("label", has=write)).to_contain_text("изменяет")
+        expect(self.section("Модули").locator("label", has=read)).not_to_contain_text("изменяет")
+        all_modules.press("Space")
+        expect(write).to_be_checked()
+        self.assertFalse(mixed())
+        all_modules.press("Space")
+        expect(read).not_to_be_checked()
+        expect(write).not_to_be_checked()
+        write.press("Space")
+        self.assertTrue(mixed())
+        # The permission lives in its section. Without the section of the database the other one stays outside.
+        self.section("Отладка").locator("summary").click()
+        expect(self.section("Отладка").get_by_label("Разрешить агентам MCP запускать отладку")).to_be_visible()
+        expect(debug).not_to_be_checked()
+        expect(self.page.locator("#mcpPermissions #mcpTerminateSessions")).to_be_checked()
+        for theme in ("light", "dark"):
+            self.page.emulate_media(color_scheme=theme)
+            self.name = theme
+            self.shot("tools")
+        # An older IDE has no list, its permissions stay where they were. The choice survives the way back.
+        self.page.select_option("#ideVersion", "1.0.9")
+        expect(self.page.locator("#mcpTools")).to_be_hidden()
+        expect(self.page.locator("#mcpPermissions").get_by_role("checkbox")).to_have_count(2)
+        expect(debug).to_be_visible()
+        self.page.select_option("#ideVersion", "")
+        self.section("Модули").locator("summary").click()
+        expect(write).to_be_checked()
+        expect(read).not_to_be_checked()
+        self.page.set_viewport_size(dict(width=510, height=390))
+        for title in ("Модули", "Отладка"):
+            if self.section(title).locator("details").get_attribute("open") is None:
+                self.section(title).locator("summary").click()
+        debug.focus()
+        for name in ("#save", "#edit .cancel"):
+            expect(self.page.locator(name)).to_be_in_viewport(ratio=.98)
+        self.assertTrue(self.page.locator("#mcpSections").evaluate("e => e.scrollHeight > e.clientHeight"))
+        self.name = "low"
+        self.shot("tools")
+        self.page.click("#save")
+        data = self.page.evaluate("sent[0].data")
+        # Only what the person has switched is sent, so unknown names stay in the settings.
+        self.assertEqual(data["mcpTools"], dict(read_module_source=False, write_module_source=True))
+        self.assertEqual(data["mcpPermissions"], dict(debugStart=False, terminateSessions=True))
+        self.reply(self.request("settings"), entries=AREAS, info=info)
+        # The workspace of an older IDE, and a choice that was made before the dialog was opened again.
+        self.page.get_by_role("option", name="Зарплата и кадры").click()
+        self.open_settings()
+        expect(self.page.locator("#mcpTools")).to_be_hidden()
+        expect(debug).to_be_visible()
+        self.page.click("#save")
+        self.assertEqual(self.page.evaluate("sent[0].data.mcpTools"), {})
+        self.reply(self.request("settings"), entries=AREAS, info=info)
+        self.page.click("#create")
+        self.section("Модули").locator("summary").click()
+        expect(write).to_be_checked()
+
+    def test_mcp_tools_in_english(self):
+        page = (starter.BASE / "starter/index.html").read_text("utf8").replace('lang="ru"', 'lang="en"')
+        self.page.route("**/starter/index.html",
+                        lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=page))
+        self.list(AREAS, dict(INFO, mcpTools={"1.0.10": TOOLS}))
+        self.open_settings()
+        expect(self.page.get_by_role("checkbox", name="Modules", exact=True)).to_be_checked()
 
     def check_area(self):
         self.list(AREAS)

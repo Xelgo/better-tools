@@ -203,7 +203,8 @@ class StarterAreas(contract.Native):
                 state = self.call(writer, "create", self.root / f"link{number}" / name)
                 self.assertEqual(state, dict(workspacePath=str(root), port=state["port"], enabled=True, hashThreads=16,
                                              designerPasswordInArgs=False,
-                                             mcpPermissions=dict(debugStart=False, terminateSessions=False)))
+                                             mcpPermissions=dict(debugStart=False, terminateSessions=False),
+                                             mcpDisabledTools=[]))
                 self.assertTrue(root.is_dir())
                 with socket.create_server(("127.0.0.1", 0)) as other:
                     port = other.getsockname()[1]
@@ -224,6 +225,24 @@ class StarterAreas(contract.Native):
             self.assertFalse(self.call(reader, "settings", self.parent)["designerPasswordInArgs"])
             self.call(reader, "settings", self.area, "--forget")
             self.assertFalse(self.call(writer, "settings", self.area)["designerPasswordInArgs"])
+
+    def test_tools_turned_off(self):
+        """Python and Rust report the same stored names. A name that no version knows stays."""
+        key = root_key(self.area)
+        for writer, reader in (SIDES, reversed(SIDES)):
+            self.assertEqual(self.call(writer, "settings", self.area)["mcpDisabledTools"], [])
+            self.query("INSERT INTO mcp_permissions VALUES (?, 'tool:write_module_source', 0), "
+                       "(?, 'tool:a_later_tool', 0), (?, 'tool:search_in_code', 1), (?, 'other', 0)", key, key, key, key)
+            for settings in self.both("settings", self.area, "--hash-threads", "2"):
+                self.assertEqual(settings["mcpDisabledTools"], ["a_later_tool", "write_module_source"])
+            self.assertEqual(self.call(reader, "settings", self.parent)["mcpDisabledTools"], [])
+            self.call(writer, "settings", self.area, "--forget")
+            self.assertEqual(self.call(reader, "settings", self.area)["mcpDisabledTools"], [])
+            root = self.parent / writer
+            self.call(writer, "create", root)
+            self.query("INSERT INTO mcp_permissions VALUES (?, 'tool:debug_read', 0)", root_key(root))
+            root.rmdir()
+            self.assertEqual(self.call(reader, "create", root)["mcpDisabledTools"], [])
 
     def check_permission_migration(self, side):
         key = root_key(self.area)
@@ -334,7 +353,8 @@ class StarterAreas(contract.Native):
             self.query("UPDATE settings SET port = 18741, enabled = 0")
             self.assertEqual(self.call(side, "settings", self.area),
                              dict(workspacePath=str(self.area), port=18741, enabled=False, hashThreads=16,
-                                  designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False, terminateSessions=False)))
+                                  designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False, terminateSessions=False),
+                                  mcpDisabledTools=[]))
             self.query("DROP TABLE settings")
             self.query("UPDATE hash_settings SET threads = 5")
             self.query("INSERT INTO persistent_connections VALUES (?)", key)
