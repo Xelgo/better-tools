@@ -793,6 +793,8 @@ class KeyLayout(Browser):
                     }""", command)
 
                 self.assertFalse(self.press(page, "KeyC", "c", "#sheetViewport", **keys))
+                if shell == GTK:
+                    self.assertFalse(self.press(page, "Insert", "Insert", "#sheetViewport", ctrlKey=True))
                 self.assertTrue(enabled("copy"))
                 self.assertTrue(transfer("copy"))
                 self.assertEqual(page.evaluate("clip.getData('text/plain')"), "Строка 1\nСтрока 2")
@@ -856,6 +858,30 @@ class KeyLayout(Browser):
                     self.select_all(page)
                     self.assertFalse(self.press(page, "KeyC", "c", **keys))
                     self.assertFalse(self.press(page, "KeyX", "x", **keys))
+
+    def test_linux_insert_and_delete_clipboard_keys(self):
+        with self.session() as page:
+            self.native(page, GTK)
+
+            def check(button, field, text):
+                for key, modifiers in (("Insert", {"ctrlKey": True}), ("Delete", {"shiftKey": True})):
+                    with self.subTest(button=button, key=key):
+                        page.locator(button).focus()
+                        page.evaluate("getSelection().removeAllRanges()")
+                        self.assertTrue(self.press(page, key, key, button, **modifiers))
+                        self.assertFalse(self.press(page, "Insert", "Insert", button, shiftKey=True))
+                        self.assertFalse(self.press(page, key, key, button, ctrlKey=True, shiftKey=True))
+                        page.locator(text).first.evaluate("s => getSelection().selectAllChildren(s)")
+                        self.assertFalse(page.evaluate("getSelection().isCollapsed"))
+                        self.assertFalse(self.press(page, key, key, button, **modifiers))
+                        page.evaluate("getSelection().removeAllRanges()")
+                        page.locator(field).focus()
+                        self.assertFalse(self.press(page, key, key, field, **modifiers))
+
+            check("#reload", "#filter", "#tree .row")
+            page.evaluate('queryEditor.openProject(projects.nodes.find(n => n.workspaceId === "main"))')
+            expect(page.locator("#queryWorkspace:not([inert])")).to_be_visible()
+            check("#queryHelp", "#querySearch", "#queryHeading")
 
     def check_dialog_copy(self, page, dialog, button, keys, field=None):
         expect(page.locator(dialog)).to_be_visible()

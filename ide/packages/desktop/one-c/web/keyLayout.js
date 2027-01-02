@@ -134,8 +134,7 @@ window.keyLayout = (() => {
    * A copy or a cut of nothing: WebKit would put an empty selection into the clipboard, and a row
    * that keeps no text of its own loses what the user copied before.
    */
-  function emptyCopy(event) {
-    const key = keyLetter(event);
+  function emptyCopy(event, key) {
     if (key !== "c" && key !== "x") return false;
     // The preview of a form passes on the keys of its frame: the text is selected there.
     const focused = event.target.ownerDocument.activeElement;
@@ -253,14 +252,17 @@ window.keyLayout = (() => {
         return;
       }
       if (letter(event.key)) state.latin = latin(event.key);
-      // Cmd on a Mac, Ctrl on Linux.
-      if (!shortcut(event, mac)) return;
+      // GTK also binds Cut to Shift+Delete, without Ctrl.
+      const shiftDelete = !mac && event.key === "Delete" && event.shiftKey && !event.ctrlKey && !event.metaKey;
+      if (!shiftDelete && !shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
       const dialog = event.target.closest?.("dialog[open]");
       afterHandlers(event, win, dialog, () => {
         if (mac && fieldBoundary(event)) return;
-        if (emptyCopy(event)) return;
+        if (shiftDelete) return emptyCopy(event, "x");
+        if (!mac && event.key === "Insert" && !event.shiftKey) return emptyCopy(event, "c");
+        if (emptyCopy(event, keyLetter(event))) return;
         if (!mac && !panel && linuxEditorClipboard(event)) return;
         // In the main window the keys reach the menu by themselves.
         if (mac && panel && menuKey(event, panel)) return;
