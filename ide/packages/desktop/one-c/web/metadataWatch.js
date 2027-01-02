@@ -215,6 +215,7 @@ window.watchMetadata = () => {
     return workspaceUpdates;
   }
   events.addEventListener("workspace", ({ data }) => syncWorkspace(JSON.parse(data)));
+  events.addEventListener("debug", ({ data }) => window.launchAgentDebug(JSON.parse(data)));
   window.addEventListener("pagehide", () => events.close());
   events.onmessage = async ({ data }) => {
     const { path, revision, check, digest } = JSON.parse(data);

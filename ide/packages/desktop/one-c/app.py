@@ -54,8 +54,7 @@ from extension_borrow import form_stamp, main_attribute_plan, missing_language
 import attribute_removal
 import attribute_rename
 import breakpoints
-import debug_agent
-import debug_measures
+import debug_launch
 import object_removal
 from module_edits import module_update
 import mcp_methods
@@ -1227,11 +1226,8 @@ class Handler(WebFileHandler):
                 self.reply(result)
                 return
             if self.path == '/api/debug':
-                if body.get('op') == 'measures':
-                    self.reply(debug_measures.command(workspace.runtime, body))
-                    return
-                if body.get('op') == 'agent':
-                    self.reply(debug_agent.request(workspace, body))
+                if body.get("op") in ("agent", "launch", "measures"):
+                    debug_launch.request(self, body)
                     return
                 session = workspace.platform.debug_session
                 if not session or session.done.is_set():
@@ -1709,6 +1705,7 @@ class WorkspaceServer(ThreadingHTTPServer):
             raise SystemExit(0)
 
     def server_bind(self):
+        self.debug_launch = None
         self.proxy = mcp_proxy.Proxy()
         self.validations = configuration_validation.Validations()
         self.modules = workspace_mcp.ModuleWindows()
@@ -1717,9 +1714,11 @@ class WorkspaceServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
-def stop_processes(workspace):
+def stop_processes(workspace, launch=None):
     """The debugger goes first: a stopped 1C can continue only while its debug server is alive."""
     try:
+        if launch and not launch.done.is_set():
+            launch.stop()
         if workspace.platform.debug_session:
             workspace.platform.debug_session.close()
     finally:
@@ -1791,7 +1790,7 @@ def run(root,port=None,stdio_parent=False,electron_bsl=False,native=False):
             server.serve_forever()
         finally:
             try:
-                stop_processes(server.workspace)
+                stop_processes(server.workspace, server.debug_launch)
             finally:
                 try:
                     server.proxy.close()

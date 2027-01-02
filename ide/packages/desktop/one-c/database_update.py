@@ -3,6 +3,8 @@
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
+from infobase_sync import database_address
+from language import tr
 from process_log import timings
 from storage import checked
 from uuid import uuid4
@@ -160,6 +162,11 @@ def database_update(ws, body):
         if body.get("confirm") is not True:
             raise ValueError("Подтвердите обновление привязанной базы.")
         project, app = binding(ws.state, body)
+        # The IDE closes its debug client before the first write. Update consent cannot authorize that for MCP.
+        debug = ws.platform.debug_session
+        if debug and database_address(debug.base) == database_address(app["base"]) and (
+                debug.can_terminate() or debug.agent and debug.active()):
+            raise ValueError(tr("Обновление закроет клиент отладки. Завершите свой запуск через debug_stop или попросите пользователя закрыть клиент в IDE."))
         result = ws.change(
             {
                 "op": "run",

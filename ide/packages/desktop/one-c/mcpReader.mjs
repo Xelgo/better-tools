@@ -45,7 +45,7 @@ export async function api(route, path = "Configuration.xml", body, signal) {
     req.on("error", reject);
     req.end(payload);
   });
-  if (route === "validate" && body?.action === "start" && response.statusCode === 200 &&
+  if ((route === "validate" || route === "debug") && body?.action === "start" && response.statusCode === 200 &&
       response.headers["content-type"]?.startsWith("application/x-ndjson")) {
     // Keep the owner connection until completion, but let stdio shutdown close it.
     const lines = createInterface({ input: response });

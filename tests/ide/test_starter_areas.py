@@ -202,7 +202,7 @@ class StarterAreas(contract.Native):
                 root = self.parent / name
                 state = self.call(writer, "create", self.root / f"link{number}" / name)
                 self.assertEqual(state, dict(workspacePath=str(root), port=state["port"], enabled=True, hashThreads=16,
-                                             designerPasswordInArgs=False))
+                                             designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False)))
                 self.assertTrue(root.is_dir())
                 with socket.create_server(("127.0.0.1", 0)) as other:
                     port = other.getsockname()[1]
@@ -224,12 +224,37 @@ class StarterAreas(contract.Native):
             self.call(reader, "settings", self.area, "--forget")
             self.assertFalse(self.call(writer, "settings", self.area)["designerPasswordInArgs"])
 
+    def check_permission_migration(self, side):
+        key = root_key(self.area)
+        self.query("CREATE TABLE mcp_permissions (workspace TEXT, action TEXT, PRIMARY KEY(workspace, action))")
+        self.query("INSERT INTO mcp_permissions VALUES (?, 'debugStart')", key)
+        self.assertTrue(self.call(side, "settings", self.area)["mcpPermissions"]["debugStart"])
+        self.assertEqual(self.query("SELECT allowed FROM mcp_permissions WHERE workspace = ?", key), [(1,)])
+        self.query("UPDATE mcp_permissions SET allowed = 0 WHERE workspace = ?", key)
+        for settings in self.both("settings", self.area):
+            self.assertFalse(settings["mcpPermissions"]["debugStart"])
+        self.assertEqual(self.query("SELECT allowed FROM mcp_permissions WHERE workspace = ?", key), [(0,)])
+
+    def test_python_migrates_permissions(self):
+        self.check_permission_migration("python")
+
+    def test_rust_migrates_permissions(self):
+        self.check_permission_migration("rust")
+
     def test_new_workspace_does_not_inherit_consent(self):
         for writer, reader in (SIDES, reversed(SIDES)):
             root = self.parent / writer
             self.assertTrue(self.call(writer, "create", root, "--designer-password-in-args")["designerPasswordInArgs"])
+            self.query("INSERT INTO mcp_permissions VALUES (?, 'debugStart', 1), (?, 'other', 1)",
+                       root_key(root), root_key(root))
+            self.assertTrue(self.call(reader, "settings", root)["mcpPermissions"]["debugStart"])
+            self.assertFalse(self.call(reader, "settings", self.parent)["mcpPermissions"]["debugStart"])
             root.rmdir()
-            self.assertFalse(self.call(reader, "create", root)["designerPasswordInArgs"])
+            created = self.call(reader, "create", root)
+            self.assertFalse(created["designerPasswordInArgs"])
+            self.assertFalse(created["mcpPermissions"]["debugStart"])
+            self.assertEqual(self.query("SELECT action FROM mcp_permissions WHERE workspace = ? AND action = 'other'",
+                                        root_key(root)), [])
 
     def test_refused(self):
         other = self.parent / "Другая"
@@ -301,12 +326,12 @@ class StarterAreas(contract.Native):
             schemas.append([self.query("SELECT name, sql FROM sqlite_master ORDER BY name"),
                             self.query("PRAGMA journal_mode"), self.query("PRAGMA user_version")])
             # The first versions had only this table.
-            for table in ("hash_settings", "persistent_connections", "designer_password_args"):
+            for table in ("hash_settings", "persistent_connections", "designer_password_args", "mcp_permissions"):
                 self.query(f"DROP TABLE {table}")
             self.query("UPDATE settings SET port = 18741, enabled = 0")
             self.assertEqual(self.call(side, "settings", self.area),
                              dict(workspacePath=str(self.area), port=18741, enabled=False, hashThreads=16,
-                                  designerPasswordInArgs=False))
+                                  designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False)))
             self.query("DROP TABLE settings")
             self.query("UPDATE hash_settings SET threads = 5")
             self.query("INSERT INTO persistent_connections VALUES (?)", key)

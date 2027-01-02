@@ -62,6 +62,7 @@ class DebugSession:
         self.modules = Modules(app["owner"], projects)
         self.rebuilt = SimpleQueue()
         self.client = None
+        self.mcp_owned = False
         self.base = app["base"].copy()
         self.application = self.base["name"]
         self.agent = agent
@@ -80,6 +81,7 @@ class DebugSession:
         self.error = ""
         self.monitor_error = ""
         self.listener_error = ""
+        self.reported = {"listener": {}, "monitor": {}, "runtime": {}}
         self.measure_id = ""
         self.measure_error = ""
         self.recording = False
@@ -158,6 +160,7 @@ class DebugSession:
             except ValueError as exc:
                 # Do not lose other events in this reply. Retry after the next successful ping.
                 self.listener_error = error_text(exc)
+                self.calculated.notify_all()
 
     def run_to_cursor(self, uid, body):
         line, path = body.get("line"), body.get("path")
@@ -243,10 +246,12 @@ class DebugSession:
                         self.refresh_stops()
                         self.recheck_stops = False
                     self.monitor_error = ""
+                    self.reported["monitor"].clear()
             except ValueError as exc:
                 with self.lock:
                     self.monitor_error = error_text(exc)
                     self.cancel_cursor(interrupted=True)
+                    self.calculated.notify_all()
 
     def listen(self):
         while not self.done.is_set():
@@ -266,6 +271,8 @@ class DebugSession:
                     self.failures.clear()
                     for event in reply.findall("result"):
                         self.event(event)
+                    if not self.listener_error:
+                        self.reported["listener"].clear()
                 if not len(reply):
                     self.done.wait(0.08)
             except (ValueError, OSError, AttributeError, KeyError, ArithmeticError) as exc:
@@ -273,6 +280,7 @@ class DebugSession:
                     with self.lock:
                         self.listener_error = error_text(exc)
                         self.cancel_cursor(interrupted=True)
+                        self.calculated.notify_all()
                     self.done.wait(1)
 
     def event(self, event):
@@ -352,6 +360,9 @@ class DebugSession:
                 self.stops[uid]["error"] = message
             else:
                 self.error = message
+                # Two runtime exceptions can have exactly the same text.
+                self.reported["runtime"].clear()
+                self.calculated.notify_all()
 
     def measure(self, enable):
         if enable == self.recording:
@@ -449,13 +460,25 @@ class DebugSession:
         finally:
             self.pending.pop(ticket)
 
-    def wait_stop(self, known, seconds):
-        """Wait for a stop with another ID or for the end of the session. The lock is free meanwhile."""
+    def wait_stop(self, known, seconds, reader=None):
+        """Deliver each error once per MCP connection. The window keeps its own status."""
+        def unread():
+            for source, error in (("listener", self.listener_error), ("monitor", self.monitor_error), ("runtime", self.error)):
+                if error and error is not CURSOR_INTERRUPTED and self.reported[source].get(reader) != error:
+                    return source, error
+
         with self.lock:
             self.calculated.wait_for(
-                lambda: self.done.is_set() or any(stop["id"] not in known for stop in self.stops.values()),
+                lambda: self.done.is_set() or unread()
+                or any(stop["id"] not in known for stop in self.stops.values()),
                 timeout=max(0, seconds),
             )
+            pending = unread()
+            if pending:
+                source, error = pending
+                self.reported[source][reader] = error
+                return error
+            return ""
 
     def command(self, body):
         with self.lock:
@@ -480,6 +503,7 @@ class DebugSession:
                         self.discover()
                     except ValueError as exc:
                         self.monitor_error = error_text(exc)
+                        self.calculated.notify_all()
             elif op == "target":
                 uid = body["target"]
                 if uid not in self.targets:
@@ -564,6 +588,8 @@ class DebugSession:
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
             }
+            if self.mcp_owned:
+                result["mcpOwned"] = True
             if self.cursor and not body.get("agent"):
                 result["cursor"] = dict(path=self.cursor["path"], line=self.cursor["line"])
             if self.error_view and not body.get("agent"):
@@ -645,6 +671,8 @@ class DebugSession:
         with self.lock:
             if self.done.is_set():
                 return
+            if self.mcp_owned and self.can_terminate():
+                self.terminate_client()
             self.done.set()
             if self.recording:
                 self.finish_measure()
