@@ -148,8 +148,8 @@ class McpValidation(McpArea):
     def test_zero_exit_requires_known_output(self):
         clean = "Синтаксических ошибок не обнаружено!"
         for self.output in (b"", b"(1cv8): dbind-WARNING **: AT-SPI"):
-            self.log = clean
-            self.assertEqual(self.validate(checkModules=True)["moduleCheck"], "passed")
+            for self.log in (clean, "No syntax errors found!"):
+                self.assertEqual(self.validate(checkModules=True)["moduleCheck"], "passed")
         for text in ("База данных заблокирована для конфигурирования", "Ошибка открытия конфигурации",
                      "ОбщийМодуль.А: Модуль не может быть скомпилирован", "No license"):
             self.log = clean + "\n" + text
