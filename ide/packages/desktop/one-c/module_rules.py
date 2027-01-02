@@ -2,7 +2,7 @@
 from language import tr
 import re
 from bisect import bisect_left, bisect_right
-from module_methods import ENDINGS, ENDS, EOL, TOKEN, Module
+from module_methods import DIRECTIVES, ENDINGS, ENDS, EOL, TOKEN, Module
 from module_slots import FORM_METHODS, builtin_methods
 from form_method_calls import calls as form_calls
 
@@ -34,6 +34,62 @@ ASYNC, AWAIT = {"асинх", "async"}, {"ждать", "await"}
 # "Ждать" is not a reserved word. Before these it is a name, before any other word only the operator.
 AFTER_NAME = ENDS | set("""и and или or тогда then цикл do по to из in экспорт export иначеесли elsif иначе else
     конецесли endif конеццикла enddo исключение except конецпопытки endtry""".split())
+NON_STATEMENTS = AFTER_NAME | ENDINGS.keys() | ASYNC
+
+
+def guarded_lines(text):
+    """A conditional branch may never compile in this method's environments."""
+    depth = 0
+    for line, value in enumerate(EOL.split(text)):
+        if directive := re.match(r"[ \t]*#[ \t]*(\w+)", value):
+            kind, action = DIRECTIVES.get(directive[1].casefold(), (None, None))
+            if kind in ("if", "delete"):
+                depth += (action == "open") - (action == "close")
+        if depth:
+            yield line
+
+
+def patched_methods(text, starts):
+    # An extension can replace the loop header and leave the break outside the patch.
+    patches = [m.start() for m in re.finditer(r"(?<![^\r\n])[ \t]*#[ \t]*(?:удаление|вставка|delete|insert)\b", text, re.I)]
+    if not patches:
+        return set()
+    try:
+        methods = Module(text).methods
+    except ValueError:
+        return range(len(starts))  # Broken method boundaries.
+    lines = set()
+    for method in methods:
+        if bisect_left(patches, method.start) < bisect_left(patches, method.end):
+            lines.update(range(bisect_right(starts, method.start) - 1, bisect_right(starts, method.end)))
+    return lines
+
+
+def compile_errors(text, items):
+    """Raise only definite errors before applying the user's severity overrides."""
+    candidates = [d for d in items if (d.get("code"), d.get("severity")) in
+                  (("SemicolonPresence", 3), ("MisplacedLoopControl", 2))]
+    if not candidates:
+        return
+    # Match LSP UTF-16 columns without rescanning the line for each finding.
+    text = re.sub(r"[\U00010000-\U0010ffff]", "  ", text)
+    starts = [0, *(match.end() for match in EOL.finditer(text))]
+    guarded = set(guarded_lines(text)) if "#" in text else set()
+    patched = patched_methods(text, starts) if "#" in text and any(
+        d["code"] == "MisplacedLoopControl" for d in candidates) else ()
+    for item in candidates:
+        end = item["range"].get("end")
+        if not end or not 0 <= end["line"] < len(starts) or end["line"] in guarded:
+            continue
+        if item["code"] == "SemicolonPresence":
+            # The same rule covers an optional terminator at the end of a block.
+            offset = starts[end["line"]] + end["character"]
+            following = next((m[0] for m in TOKEN.finditer(text, offset) if not m[0].startswith("//")), "")
+            if not following.isidentifier() or following.casefold() in NON_STATEMENTS:
+                continue
+        elif end["line"] in patched:
+            continue
+        item["severity"] = 1
 
 
 class Query:

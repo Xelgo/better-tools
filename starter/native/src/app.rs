@@ -543,6 +543,7 @@ impl App {
                 }
                 let mut options = areas::Options::parse(&args)?;
                 options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
+                options.debug_start = d["mcpPermissions"]["debugStart"].as_bool();
                 areas::create(&self.cat.home, &dir, &options)?;
                 folders.record(&dir);
                 self.cat.add(&dir, version)?;
@@ -571,6 +572,7 @@ impl App {
                             text(&d["hashThreads"]),
                         ])?;
                         options.designer_password_in_args = d["designerPasswordInArgs"].as_bool();
+                        options.debug_start = d["mcpPermissions"]["debugStart"].as_bool();
                         areas::settings(&self.cat.home, path, &options)?;
                         let mut next = self.cat.entries.clone();
                         next[index]["name"] = json!(name);
@@ -749,16 +751,18 @@ mod tests {
         let mut read = |action, data| run(action, data).unwrap()["settings"].clone();
         let saved = read("readSettings", json!({"path":root}));
         assert_eq!(saved["designerPasswordInArgs"], false);
+        assert_eq!(saved["mcpPermissions"]["debugStart"], false);
         assert_eq!(
             (&saved["hashThreads"], &saved["enabled"]),
             (&json!(4), &json!(true))
         );
         let port = saved["port"].to_string();
         let form = json!({"path":root,"name":"Имя","port":port,"hashThreads":"5","enabled":false,
-                          "designerPasswordInArgs":true});
+                          "designerPasswordInArgs":true,"mcpPermissions":{"debugStart":true}});
         read("settings", form);
         let changed = read("readSettings", json!({"path":root}));
         assert_eq!(changed["designerPasswordInArgs"], true);
+        assert_eq!(changed["mcpPermissions"]["debugStart"], true);
         assert_eq!(changed["port"], saved["port"]);
         assert_eq!(
             (&changed["hashThreads"], &changed["enabled"]),
@@ -781,7 +785,12 @@ mod tests {
         db.execute_batch("ROLLBACK").unwrap();
         run("remove", removal).unwrap();
         assert!(!root.exists() && !index.exists());
-        for table in ["settings", "hash_settings", "designer_password_args"] {
+        for table in [
+            "settings",
+            "hash_settings",
+            "designer_password_args",
+            "mcp_permissions",
+        ] {
             let count = format!("SELECT count(*) FROM {table}");
             let count: i64 = db.query_row(&count, [], |row| row.get(0)).unwrap();
             assert_eq!(count, 0);

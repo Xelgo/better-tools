@@ -11,7 +11,8 @@ import shutil
 import stat
 import subprocess
 import time
-from bsl_help import extracted, help_cache, package, startup_cache
+from bsl_help import extracted, help_cache, package
+import bsl_corpus
 from bsl_dependencies import Dependencies
 from bsl_documents import Documents
 from bsl_problems import ProjectProblems
@@ -32,7 +33,7 @@ SETTINGS = ("bsl-analyzer.toml", ".bsl-analyzer.json", ".bsl-language-server.jso
 # Report undeclared names in projects without their own settings (#38).
 UNRESOLVED_NAME = True
 # What the pinned release knows without the help of an installed platform.
-BUILTIN_PLATFORM = "8.3.27.2214"
+BUILTIN_PLATFORM = "8.5.1"
 INITIALIZE_IDLE = 180
 INITIALIZE_POLL = 2
 
@@ -45,7 +46,7 @@ def same_volume(first, second):
     return first.drive.lower() == second.drive.lower()
 
 
-def analyzer_environment(cache):
+def analyzer_environment(cache, corpus=None):
     # 大型配置启动时并行读取会造成磁盘访问峰值。只限制本次分析器进程。
     env = os.environ.copy()
     cores = os.cpu_count() or 1
@@ -55,6 +56,8 @@ def analyzer_environment(cache):
     env.setdefault('RAYON_NUM_THREADS', workers)
     if cache:
         env['BSL_PLATFORM_HELP_CACHE_DIR'] = str(cache)
+    if corpus and not env.get("BSL_PLATFORM_HELP_CORPUS"):
+        env["BSL_PLATFORM_HELP_CORPUS"] = str(corpus)
     return env
 
 
@@ -404,6 +407,7 @@ class LanguageServer(Documents):
         self.platform_version = platform_version if re.fullmatch(r"\d+(\.\d+){2,3}", platform_version) else ""
         self.platform = None
         self.help_dir = None
+        self.corpus = self.reader = None
         self.track_publication = True
         self.external_root = None
         self.json_warnings = {}
@@ -525,15 +529,12 @@ class LanguageServer(Documents):
     def _own_settings(self):
         return next((f for name in SETTINGS if (f := self.dump.source_root / name).is_file()), None)
 
-    def _default_help(self):
-        own = self._own_settings()
-        return not (os.environ.get("BSL_PLATFORM_HELP_CORPUS")
-                    or own and re.search("platform_?help|extends", own.read_text("utf-8", "replace"), re.I))
-
     def _platform_data(self):
         """Whose platform data the analyzer has read at its start, None if that is not known."""
-        if not self.help_dir or self.version != VERSION or not self._default_help():
+        if not self.help_dir or self.version != VERSION or not bsl_corpus.default_help(self._own_settings()):
             return None
+        if self.corpus:
+            return dict(version=self.corpus.version, source="installed")
         try:
             manifest = checked(package(self.help_dir) / "manifest.json")
             version = json.loads(manifest.read_bytes()).get("platform_version")
@@ -668,22 +669,7 @@ class LanguageServer(Documents):
             except FileNotFoundError as exc:
                 self._fail(error_text(exc), "missing")
                 return
-            cache = help_cache()
-            started = time.monotonic()
-
-            def waiting():
-                self._preparing(tr.mark("Другой проект готовит справку платформы"), started)
-
-            # 自定义构建只能在 initialize 之后确认版本，不能按可执行文件为每次编译保存一份帮助。
-            version = VERSION if self.provider in ("upstream", "module") and self._default_help() else None
-            with startup_cache(cache, version, self.callers.stopped, waiting) as selected:
-                self.help_dir, self.track_publication = selected
-                try:
-                    reply = self._initialize(executable)
-                except (OSError, ValueError, RuntimeError, AttributeError) as exc:
-                    # Stop the writer before releasing its cache to the next project.
-                    self._start_failed(exc)
-                    return
+            reply = bsl_corpus.initialize(self, executable, help_cache(), VERSION)
             if self.closed or reply is None:
                 return
             capabilities = reply.get('capabilities') or {}
@@ -730,15 +716,17 @@ class LanguageServer(Documents):
             # A cancelled start must not launch a process after the settings are ready.
             if self.closed or self.state != "starting":
                 return None
+            corpus = self.corpus and self.corpus.folder
             if self.analyzer_host:
-                self.process = self.analyzer_host.open(self.provider, executable, self.help_dir)
+                self.process = self.analyzer_host.open(self.provider, executable, self.help_dir, corpus)
             else:
                 self.process = subprocess.Popen(
                     command(executable),
-                    cwd=Path(__file__).parent, env=process_env(analyzer_environment(self.help_dir)),
+                    cwd=Path(__file__).parent, env=process_env(analyzer_environment(self.help_dir, corpus)),
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        threading.Thread(target=localized(self._read), daemon=True).start()
+        self.reader = threading.Thread(target=localized(self._read), daemon=True)
+        self.reader.start()
         uri = folder.as_uri()
         capabilities = dict(workspace=dict(workspaceFolders=True),
             textDocument=dict(diagnostic=dict(dynamicRegistration=False),
@@ -792,6 +780,14 @@ class LanguageServer(Documents):
         self.close()
         return True
 
+    def _discard_corpus(self):
+        # Drain the rejected session before handing the request queues to auto.
+        self._stop_process(self.process)
+        if self.reader:
+            self.reader.join()
+        self.corpus = self.process = self.analysis_dir = self.external_root = None
+        self.loaded.clear()
+
     def close(self):
         with self.lifecycle:
             if self.closed:
@@ -803,6 +799,9 @@ class LanguageServer(Documents):
                 self.state = 'failed'
             self.loaded.set()
             process = self.process
+        self._stop_process(process)
+
+    def _stop_process(self, process):
         try:
             if process and process.poll() is None:
                 if self.analyzer_host:
@@ -827,6 +826,8 @@ class LanguageServer(Documents):
                     process.stdin.close()
                 with suppress(OSError):
                     process.stdout.close()
+            if self.corpus:
+                self.corpus.lease.close()
             if self.analysis_dir:
                 self.analysis_dir.cleanup()
 
@@ -890,7 +891,7 @@ class LanguageServer(Documents):
             reason = error_text(exc)
         finally:
             replies.put(None)
-            if not self.closed:
+            if not self.closed and not (self.corpus and not self.version):
                 reason = reason or getattr(self.process, "reason", "")
                 code = self.process.poll()
                 self._fail(reason or (tr.shared("BSL Analyzer завершился с кодом {code}.", {'code': format(code)}) if code is not None

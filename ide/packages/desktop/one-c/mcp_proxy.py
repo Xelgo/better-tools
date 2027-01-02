@@ -67,8 +67,7 @@ class Connection:
             raise ValueError("Для подключения MCP нужен Node.js.")
         root = Path(server.workspace.state["workspacePath"])
         args = client_config(root, server.server_port)["mcpServers"]["better-tools"]["args"]
-        if not self.full:
-            args.append("--proxy-metadata")
+        args.append("--proxy-full" if self.full else "--proxy-metadata")
         self.command = [node, *args]
         self.start_adapter()
         threading.Thread(target=self.run, daemon=True).start()

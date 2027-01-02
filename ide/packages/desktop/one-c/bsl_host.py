@@ -61,7 +61,7 @@ class ElectronHost:
         self.writer = threading.Lock()
         self.closed = False
 
-    def open(self, provider, executable, cache=None):
+    def open(self, provider, executable, cache=None, corpus=None):
         with self.guard:
             if self.closed:
                 raise RuntimeError("Electron closed")
@@ -71,6 +71,8 @@ class ElectronHost:
             args = [provider, str(executable)]
             if cache:
                 args.extend([current.get(), str(cache)])
+                if corpus:
+                    args.append(str(corpus))
             elif current.get() == "en":
                 args.append("en")
             request = json.dumps(args).encode()

@@ -180,8 +180,7 @@ class Debugger(test_module_panel.Browser):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
 
-    def debug(self):
-        """The user has started debugging in the window."""
+    def fake_server(self):
         fake = self.fake = ThreadingHTTPServer(("127.0.0.1", 0), Server1C)
         fake.events, fake.steps, fake.points, fake.asked, fake.script = Queue(), [], [], [], []
         fake.targets, fake.log, fake.halted, fake.late, fake.mute = [TARGET], [], set(), [], None
@@ -201,9 +200,14 @@ class Debugger(test_module_panel.Browser):
 
         fake.stop = stop
         self.run_server(fake)
+        return f"http://127.0.0.1:{fake.server_port}"
+
+    def debug(self):
+        """The user has started debugging in the window."""
+        address = self.fake_server()
         session = DebugSession("x", dict(owner="main", base=dict(name="База")), self.ws.state["projects"],
                                on_stop=lambda: self.shown.append(True))
-        session.start(nullcontext(f"http://127.0.0.1:{fake.server_port}"),
+        session.start(nullcontext(address),
                       dict(types=["Server"], users=[], errors=False, filters=[], points=[]), "")
         self.addCleanup(session.close)
         self.session1c = self.ws.platform.debug_session = session

@@ -23,6 +23,7 @@ IDE = BASE / "ide/packages/desktop/one-c"
 sys.path.insert(0, str(BASE / "tests"))
 sys.path.insert(0, str(IDE))
 import app
+import bsl_corpus
 import bsl_service
 import check_forms
 from projects import prefix
@@ -427,6 +428,31 @@ class McpCheck(unittest.TestCase):
         self.assertEqual(self.codes(self.check()), ["ОШИБКА"])
         self.assertEqual({p for p in self.root.rglob("*") if ".metadata" not in p.parts}, before)
 
+    def test_semicolon_in_direct_draft_and_saved_module(self):
+        self.serve(self.root)
+        start = 'Вывести("😀")'
+        column = len(start.encode("utf-16-le")) // 2
+        text = start + " // комментарий\r\nДля Номер = 1 По 2 Цикл\r\nКонецЦикла;"
+        self.write(text)
+
+        def report(*args):
+            return dict(items=[dict(code="SemicolonPresence", message=";", severity=3, quickFix=True,
+                                    range=dict(start=dict(line=0, character=column - 1),
+                                               end=dict(line=0, character=column)))])
+
+        with patch.object(bsl_service.LanguageServer, "_collect_diagnostics", side_effect=report):
+            self.assertEqual(self.codes(self.check(severity="error")), ["SemicolonPresence"])
+            draft = dict(action="diagnostic", path=self.module, text=text)
+            item, = self.language.assist(draft)["items"]
+            self.assertEqual((item["severity"], item["quickFix"]), (1, True))
+            for tail in ("", " // конец", "\nИначеЕсли А Тогда", "\nКонецЕсли;", "\nEndProcedure",
+                         "\nExcept", "\nEndDo;", "\n#Если Клиент Тогда\nА();\n#КонецЕсли"):
+                with self.subTest(tail=tail):
+                    item, = self.language.assist(dict(draft, text=start + tail))["items"]
+                    self.assertEqual(item["severity"], 3)
+            with patch.object(self.language, "severity", {"SemicolonPresence": 4}):
+                self.assertEqual(self.language.assist(draft)["items"][0]["severity"], 4)
+
     def start(self, version="", project=0, module=None):
         """Check the module in a new analyzer. Return its folder and the settings written for it, if any."""
         projects = self.ws.state["projects"]
@@ -786,8 +812,8 @@ class McpCheck(unittest.TestCase):
         self.serve()
         self.write("ОШИБКА")
         self.start()
-        self.assertEqual(self.reply["platform"], dict(version="8.3.27.2214", source="builtin"))
-        self.assertIn("8.3.27.2214", self.reply["message"])
+        self.assertEqual(self.reply["platform"], dict(version="8.5.1", source="builtin"))
+        self.assertIn("8.5.1", self.reply["message"])
         cache = self.ws.runtime / "platform-help"
         self.assertEqual([row["help"] for row in self.log() if row["method"] == "initialize"], [str(cache)])
         # The analyzer leaves this after it has read the help of an installed platform.
@@ -818,6 +844,8 @@ class McpCheck(unittest.TestCase):
         self.refused(self.check(), "failed")
 
     def installed_help(self, *, upstream=True):
+        # This LSP fixture only implements the old auto extractor.
+        self.enterContext(patch.object(bsl_corpus, "run", side_effect=ValueError))
         if upstream:
             self.enterContext(patch.object(bsl_service.AnalyzerInstall, "select", return_value=("upstream", sys.executable)))
         self.turn("package")
@@ -828,6 +856,53 @@ class McpCheck(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, BSL_PLATFORM_PATH=str(platform)))
         self.write("ОШИБКА")
         return self.folder / "profile/one-c/tools/bsl-analyzer/platform-help"
+
+    def test_corrected_help_and_rejected_package(self):
+        shared = self.installed_help()
+        self.serve()
+        corrected = bsl_corpus.Corpus(shared / "Исправленная справка", "8.5.1.100", frozenset())
+        with patch.object(bsl_corpus, "prepare", return_value=corrected):
+            self.start()
+            self.assertEqual(self.reply["platform"], dict(source="installed", version=corrected.version))
+            self.assertEqual(self.language.corpus, corrected)
+            self.turn("reject")
+            self.start()
+        self.assertIsNone(self.language.corpus)
+        self.assertEqual(self.reply["platform"]["source"], "installed")
+        starts = [row["corpus"] for row in self.log() if row["method"] == "initialize"]
+        self.assertEqual(starts, [str(corrected.folder), str(corrected.folder), ""])
+        messages = [row["message"] for row in self.ws.events.read(0)["entries"]]
+        self.assertEqual(messages.count("BSL Analyzer запустится без дополнений к справке 1С."), 1)
+
+    def test_module_first_launch_without_cli_warns(self):
+        self.installed_help(upstream=False)
+        self.serve()
+        manager = "Catalogs/Товары/Ext/ManagerModule.bsl"
+        self.write("ОШИБКА", manager)
+        with patch.object(bsl_service.AnalyzerInstall, "select", return_value=("module", sys.executable)), \
+                patch.object(bsl_service.AnalyzerInstall, "installed", return_value=False):
+            self.start(module=manager)
+        self.assertEqual(self.reply["platform"]["source"], "installed")
+        self.assertIsNone(self.language.corpus)
+        self.assertIn("неизвестные имена", self.reply["nameCheckWarning"])
+        self.assertEqual([r["corpus"] for r in self.log() if r["method"] == "initialize"], [""])
+
+    def test_user_help_wins(self):
+        self.installed_help()
+        self.serve()
+        with patch.object(bsl_corpus, "prepare", side_effect=AssertionError):
+            with patch.dict(os.environ, BSL_PLATFORM_HELP_CORPUS="custom"):
+                self.start()
+                self.assertIsNone(self.reply["platform"])
+            for name in ("bsl-analyzer.toml", ".bsl-analyzer.json", ".bsl-language-server.json"):
+                file = self.root / name
+                settings = '{"platformHelp":{"source":"installed"}}' if name.endswith("json") else "[platform_help]"
+                file.write_text(settings)
+                self.start()
+                self.assertIsNone(self.reply["platform"])
+                self.assertEqual(file.read_text(), settings)
+                file.unlink()
+        self.assertEqual([r["corpus"] for r in self.log() if r["method"] == "initialize"], ["custom", "", "", ""])
 
     def test_shared_help_direct_and_external(self):
         shared = self.installed_help()
@@ -1020,6 +1095,11 @@ class McpCheck(unittest.TestCase):
         cache = self.folder / "profile" / "Справка"
         self.electron_cache(cache, cache)
         self.electron_cache(None, self.ws.runtime / "platform-help")
+        (self.folder / "lsp").write_text("process.stdout.write(process.env.BSL_PLATFORM_HELP_CORPUS)")
+        corpus = cache / "Пакет 1"
+        self.electron_cache(cache, corpus, corpus=corpus)
+        with patch.dict(os.environ, BSL_PLATFORM_HELP_CORPUS="custom"):
+            self.electron_cache(cache, "custom", corpus=corpus)
 
     def test_analyzer_threads(self):
         self.serve()
@@ -1042,10 +1122,10 @@ class McpCheck(unittest.TestCase):
                 """
                 self.electron_cache(None, expected, mock_cpu + HOST)
 
-    def electron_cache(self, cache, expected, script=HOST):
+    def electron_cache(self, cache, expected, script=HOST, corpus=None):
         pipe = app.ElectronHost()
         with patch.object(pipe, "send") as send:
-            pipe.open("override", shutil.which("node"), cache)
+            pipe.open("override", shutil.which("node"), cache, corpus)
         frame = send.call_args.args[1].decode()
         host = BASE / "ide/packages/desktop/src/main/oneC/bslHost.ts"
         result = subprocess.run(

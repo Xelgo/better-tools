@@ -55,10 +55,9 @@ window.debugTools = (() => {
     frame = 0,
     menuState, paused;
   let generation = 0, timer, pending = Promise.resolve();
-  let saving = Promise.resolve(),
+  let reading = Promise.resolve(), saving = Promise.resolve(),
     loaded, // Without the stored points nothing may overwrite them.
-    ready,
-    sent,
+    ready, sent,
     seen, // The last change of the points that this page has.
     shownPoints = [], // The points by their rows in the list.
     typing, // Keep the row in place while its editor has focus.
@@ -409,7 +408,7 @@ window.debugTools = (() => {
     if (news.some(({ by }) => by !== page)) sent = "";
     seen = revision;
     try {
-      tracker.merge(news, page).catch(fail);
+      reading = Promise.all([reading, tracker.merge(news, page)]).then(() => undefined).catch(fail);
     } catch (error) {
       seen = before;
       fail(error);
@@ -756,7 +755,7 @@ window.debugTools = (() => {
     loaded = !!saved;
     seen = saved?.revision;
     if (loaded) Object.assign(settings, { errors: saved.errors, filters: saved.filters });
-    void tracker.load(saved?.points || []).then(() => {
+    reading = tracker.load(saved?.points || []).then(() => {
       ready = true;
       if (loaded) sendPoints();
     });
@@ -800,7 +799,8 @@ window.debugTools = (() => {
       const id = button.dataset.pointsCommand;
       button.onclick = $(id).onclick = () => changeAll(id);
     }
-    $("dbgDisconnect").onclick = () => send("disconnect").catch(() => {});
+    $("dbgDisconnect").onclick = () => state.mcpOwned && state.canTerminate
+      ? $("dbgTerminate").click() : send("disconnect").catch(() => {});
     $("dbgTerminate").onclick = async () => {
       const { session } = state;
       const accepted = await ask(
@@ -852,7 +852,7 @@ window.debugTools = (() => {
   return {
     init, launchDialog, quickOptions, started, startOrContinue, editorCommand, moduleReady, basesUpdated, externalUpdated,
     attach: tracker.attach, saved: tracker.saved, replaced: tracker.replaced, sourcesChanged: tracker.sourcesChanged,
-    syncPoints, pointsSeen: () => seen ?? "", flushed: () => saving,
+    syncPoints, pointsRead: () => reading, pointsSeen: () => seen ?? "", flushed: () => saving,
     pausedAt: tab => !!stop() && tab === active && tab.path === current()?.path && moduleReady(),
     hoverValue: debuggerValues.hoverValue,
     connected: () => !!state.session,

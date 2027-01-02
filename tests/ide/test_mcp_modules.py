@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from test_mcp_debug import TOOLS, ZOD
 import app
+from bsl_corpus import Corpus
 import bsl_service
 import check_forms
 from check_forms import descriptor, expect, sync_playwright, write
@@ -482,6 +483,71 @@ class McpModules(McpArea):
         self.enterContext(patch.dict(os.environ, ONEC_NO_LSP="", ONEC_BSL_ANALYZER=sys.executable))
         self.enterContext(patch.object(bsl_service, "command",
                                        lambda exe: [str(exe), "-X", "utf8", str(fake), str(self.folder)]))
+
+    def test_name_check_warning(self):
+        self.external()
+        self.fake_analyzer()
+        self.enterContext(patch.object(bsl_service.LanguageServer, "_platform_data",
+                                       return_value=dict(source="installed", version="8.5.1.100")))
+        form = self.data["path"] + "/Ext/Form/Module.bsl"
+        obj = f"Documents/{self.data['doc']}/Ext/ObjectModule.bsl"
+        for name, path in [("Учёт", form), ("Обмен", OUTER)]:
+            args = dict(projectName=name, modulePath=path)
+            saved, checked = self.call(
+                ("write_module_source", dict(args, revision=self.revision(name, path),
+                                             source=method("Проверка", "НетТакогоМетода();\n"), check=True)),
+                ("check_module", dict(args, important=True)))
+            for reply in (saved["check"], checked):
+                self.assertEqual((reply["state"], reply["total"], reply["diagnostics"]), ("checked", 0, []))
+                self.assertIn("неизвестные имена", reply["nameCheckWarning"])
+        for path in (COMMON, obj):
+            reply = self.ask("check_module", "Учёт", modulePath=path)
+            self.assertEqual(reply["state"], "checked")
+            self.assertNotIn("nameCheckWarning", reply)
+
+    def test_checked_names_have_no_warning(self):
+        self.external()
+        self.fake_analyzer()
+        form = self.data["path"] + "/Ext/Form/Module.bsl"
+        for name, path in [("Учёт", form), ("Обмен", OUTER)]:
+            args = dict(projectName=name, modulePath=path)
+            saved, checked = self.call(
+                ("write_module_source", dict(args, revision=self.revision(name, path),
+                                             source=method("Проверка", "НетТакогоМетода();\n"), check=True)),
+                ("check_module", args))
+            for reply in (saved["check"], checked):
+                self.assertEqual(reply["state"], "checked")
+                self.assertEqual(reply["platform"]["source"], "builtin")
+                self.assertNotIn("nameCheckWarning", reply)
+            for server in self.ws.languages.values():
+                server.platform = dict(source="installed", version="8.5.1.100")
+                server.corpus = Corpus(self.folder, "8.5.1.100", frozenset())
+            checked, = self.call(("check_module", args))
+            self.assertEqual(checked["platform"]["source"], "installed")
+            self.assertNotIn("nameCheckWarning", checked)
+
+    def test_old_compile_errors_after_unrelated_edit(self):
+        self.fake_analyzer()
+        write(self.main, COMMON, method("Проба", "А = 1\nБ = 2;\nПрервать;\n"))
+
+        def report(*args):
+            def item(line, column, code, severity):
+                return dict(code=code, severity=severity, message=code,
+                            range=dict(start=dict(line=line, character=column - 1), end=dict(line=line, character=column)))
+            return dict(items=[item(1, 5, "SemicolonPresence", 3), item(3, 9, "MisplacedLoopControl", 2)])
+
+        args = dict(projectName="Учёт", modulePath=COMMON)
+        edit = dict(args, revision=self.revision("Учёт", COMMON), check=True,
+                    edits=[dict(oldText="Проба", newText="Проверка")])
+        with patch.object(bsl_service.LanguageServer, "_collect_diagnostics", side_effect=report):
+            saved, brief, important = self.call(("edit_module_source", edit),
+                                                ("check_module", dict(args, includeAll=False)),
+                                                ("check_module", dict(args, important=True)))
+        self.assertTrue(saved["check"]["baseline"])
+        for reply in (saved["check"], brief, important):
+            self.assertEqual([(d["code"], d["severity"]) for d in reply["diagnostics"]],
+                             [("SemicolonPresence", "error"), ("MisplacedLoopControl", "error")])
+            self.assertFalse(any(d.get("new") or d.get("changed") for d in reply["diagnostics"]))
 
     def test_help_progress_and_cancel(self):
         self.fake_analyzer()
