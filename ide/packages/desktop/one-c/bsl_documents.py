@@ -29,7 +29,7 @@ def unchecked_names(server, rel):
     obj = rel.endswith("/Ext/ObjectModule.bsl")
     if server.dump.external and (form or obj) and server.base_dump is None:
         return True
-    if not server.platform or server.platform["source"] != "installed":
+    if not server.platform or server.platform.get("source") != "installed":
         return False
     if form:
         owner = "ClientApplicationForm"

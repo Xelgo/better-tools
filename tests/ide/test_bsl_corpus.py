@@ -229,6 +229,10 @@ class HelpCache(unittest.TestCase):
 
 
 class Warning(unittest.TestCase):
+    def test_unknown_source(self):
+        server = SimpleNamespace(dump=SimpleNamespace(external=None), platform=dict(version="8.3.25"))
+        self.assertFalse(unchecked_names(server, "CommonForms/A/Ext/Form/Module.bsl"))
+
     def test_only_affected_modules(self):
         server = SimpleNamespace(platform=dict(source="installed"), dump=SimpleNamespace(external=None), corpus=None)
         for rel in ("Catalogs/A/Ext/ManagerModule.bsl", "Constants/A/Ext/ValueManagerModule.bsl",
