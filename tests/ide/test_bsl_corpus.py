@@ -236,6 +236,24 @@ class HelpCache(unittest.TestCase):
 
         self.enterContext(patch.object(corpus, "run", invoke))
 
+    def test_target_is_checked_under_the_lock(self):
+        self.cached()
+        acquire, checked, locked, seen = corpus.acquire, corpus.checked, [], []
+
+        def lock(*args):
+            result = acquire(*args)
+            locked.append(result)
+            return result
+
+        def check(path):
+            if path.name == corpus.CORRECTION:
+                seen.append(bool(locked))
+            return checked(path)
+
+        with patch.object(corpus, "acquire", lock), patch.object(corpus, "checked", check):
+            self.start(None)
+        self.assertTrue(seen and all(seen))
+
     def test_two_processes_one_publication(self):
         source = self.cached()
         context = multiprocessing.get_context("spawn")

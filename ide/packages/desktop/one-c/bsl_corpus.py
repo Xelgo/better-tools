@@ -215,12 +215,14 @@ def prepare(local, release, executable, stopped, waiting, preparing, *, install=
     if not shared:
         return None
     # shared keys on both versions, archive paths and content hashes.
-    target = checked(shared / CORRECTION)
+    target = shared / CORRECTION
     with suppress(*ERRORS):
         prune(target)
     with ExitStack() as stack:
         if not acquire(stack, shared, stopped, waiting):
             return None
+        # Windows can resolve the path differently while another IDE publishes it, so check under the lock.
+        checked(target)
         if current := ready(target, version):
             return current
         if target.exists() and not removable(target, damaged=True):
