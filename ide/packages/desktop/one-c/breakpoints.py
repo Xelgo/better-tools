@@ -130,12 +130,12 @@ def write(workspace, body):
 
 
 def located(lines, point):
-    """The line of the point in this text of the module, or 0 if it is not clear."""
+    """Like debugPoints.settle on first load: nearest equal line, earlier on a tie."""
     line, code = point["line"], point["code"]
     if line <= len(lines) and lines[line - 1].strip() == code:
         return line
-    same = [index for index, text in enumerate(lines, 1) if text.strip() == code]
-    return same[0] if code and len(same) == 1 else 0
+    same = (index for index, text in enumerate(lines, 1) if code and text.strip() == code)
+    return min(same, key=lambda index: abs(index - line), default=0)
 
 
 def decisions(points):

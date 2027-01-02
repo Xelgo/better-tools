@@ -461,7 +461,7 @@ class DebugSession:
             self.pending.pop(ticket)
 
     def wait_stop(self, known, seconds, reader=None):
-        """Deliver each error once per MCP connection. The window keeps its own status."""
+        """Wake once per error and MCP connection. Keep server failures visible until recovery."""
         def unread():
             for source, error in (("listener", self.listener_error), ("monitor", self.monitor_error), ("runtime", self.error)):
                 if error and error is not CURSOR_INTERRUPTED and self.reported[source].get(reader) != error:
@@ -478,7 +478,7 @@ class DebugSession:
                 source, error = pending
                 self.reported[source][reader] = error
                 return error
-            return ""
+            return self.listener_error or self.monitor_error
 
     def command(self, body):
         with self.lock:
@@ -631,11 +631,15 @@ class DebugSession:
             self.close()
 
     def active(self):
-        # 客户端可能在界面停止轮询后退出。新会话也要等上一个会话释放完毕。
-        with self.lock:
+        # F5 and connection checks hold the workspace guard. A busy session still owns its resources.
+        if not self.lock.acquire(blocking=False):
+            return True
+        try:
             if self.client is not None and self.client.poll() is not None:
                 self.close()
             return not self.done.is_set()
+        finally:
+            self.lock.release()
 
     def detach(self):
         """1C does not go on by itself from a stop, and the local debug server ends right after this."""

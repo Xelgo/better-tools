@@ -1,7 +1,7 @@
 //! Native windows of the detached panels.
 //!
 //! The page opens a panel with `window.open("about:blank#bt-panel=<id>&width=<w>&height=<h>")`.
-//! The features of `window.open` do not reach WebKitGTK, so the page repeats the id and the size
+//! The features of `window.open` do not reach WebKitGTK, so the page repeats the window id and size
 //! in the fragment of the address. WebKit asks the shell about the new window before the child
 //! document exists: the WebView is created right here, the native window in the next turn of the
 //! event loop, which is the only owner of windows. Electron and WebView2 make the window
@@ -46,7 +46,7 @@ impl Panels {
         }
     }
 
-    pub fn finish(&self, _target: &EventLoopWindowTarget<Ui>) {}
+    pub fn finish(&self, _target: &EventLoopWindowTarget<Ui>, _id: &str) {}
 
     pub fn title(&self, _id: &str, _title: &str) {}
 
@@ -147,8 +147,14 @@ mod native {
         asked: Option<Instant>,
     }
 
-    // WebKit may queue the next detach before the event loop handles panelClosed.
-    // Each return consumes only the oldest matching window or request.
+    // WebKit may queue another detach before the event loop handles the first PanelOpen.
+    // An event for a cancelled request must leave the next one in the queue.
+    fn take_request<P>(pending: &mut VecDeque<P>, matches: impl Fn(&P) -> bool) -> Option<P> {
+        let index = pending.iter().position(matches)?;
+        pending.remove(index)
+    }
+
+    // A return can reach the shell before the native window exists.
     fn take_returned<W, P>(
         open: &mut Vec<W>, pending: &mut VecDeque<P>,
         matches_window: impl Fn(&W) -> bool, matches_request: impl Fn(&P) -> bool,
@@ -156,10 +162,31 @@ mod native {
         if let Some(index) = open.iter().position(matches_window) {
             return Some(open.remove(index));
         }
-        if let Some(index) = pending.iter().position(matches_request) {
-            pending.remove(index);
-        }
+        take_request(pending, matches_request);
         None
+    }
+
+    #[test]
+    fn panel_open_leaves_later_requests_queued() {
+        // WebKit has already called request twice. The first title and probe precede
+        // the second PanelOpen, even when both requests are for the navigator.
+        for next in ["inspector", "navigator"] {
+            let mut pending = VecDeque::from([("navigator", 1), (next, 2)]);
+            let mut open = Vec::new();
+            let first = |item: &(&str, u32)| item.1 == 1;
+            let second = |item: &(&str, u32)| item.1 == 2;
+            open.extend(take_request(&mut pending, first));
+            assert_eq!(open, [("navigator", 1)]);
+            assert_eq!(pending, [(next, 2)]);
+
+            // Even if creation failed, a late return and a stale open are harmless.
+            open.clear();
+            assert_eq!(take_returned(&mut open, &mut pending, first, first), None);
+            open.extend(take_request(&mut pending, first));
+            assert!(open.is_empty());
+            open.extend(take_request(&mut pending, second));
+            assert_eq!(open, [(next, 2)]);
+        }
     }
 
     #[test]
@@ -200,12 +227,12 @@ mod native {
             {
                 let mut state = self.0.borrow_mut();
                 state.pending.push_back(Pending {
-                    id,
+                    id: id.clone(),
                     title: "Better Tools".to_string(),
                     size,
                     view: view.clone(),
                 });
-                if state.proxy.send_event(Ui::PanelOpen).is_ok() {
+                if state.proxy.send_event(Ui::PanelOpen(id)).is_ok() {
                     return NewWindowResponse::Create { webview: view };
                 }
                 state.pending.pop_back();
@@ -221,10 +248,10 @@ mod native {
             }
         }
 
-        /// Creates the windows of the requests received since the last call.
-        pub fn finish(&self, target: &EventLoopWindowTarget<Ui>) {
-            let pending: Vec<Pending> = self.0.borrow_mut().pending.drain(..).collect();
-            for item in pending {
+        /// Create just this window. Release the state borrow before calling the window system.
+        pub fn finish(&self, target: &EventLoopWindowTarget<Ui>, id: &str) {
+            let pending = take_request(&mut self.0.borrow_mut().pending, |item| item.id == id);
+            if let Some(item) = pending {
                 let window = WindowBuilder::new()
                     .with_title(item.title.as_str())
                     .with_inner_size(LogicalSize::new(item.size.0, item.size.1))
@@ -238,7 +265,7 @@ mod native {
                         // The page already moved the panel into the child document: it must
                         // bring the panel back, or the panel stays in a window that is not there.
                         let _ = self.0.borrow().proxy.send_event(Ui::PanelReturn(item.id.clone()));
-                        continue;
+                        return;
                     }
                 };
                 attach(&window, &item.view);
@@ -356,7 +383,7 @@ mod native {
         }
     }
 
-    /// Reads the panel id and size that the page put into the fragment of the address.
+    /// Reads the window id and size that the page put into the fragment of the address.
     fn parse(uri: &str, features: &NewWindowFeatures) -> Option<(String, (f64, f64))> {
         let mut id = None;
         let mut width = None;

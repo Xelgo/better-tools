@@ -26,7 +26,7 @@ function installBridge(origin, key, smoke, form, dev, version, nativePanels, lin
     debug() {
       debugPending?.();
     },
-    // The shell owns the window of a detached panel only where it creates it itself.
+    // For shell-owned windows, id identifies one detach, even if the same panel opens again.
     panelWindows: nativePanels,
     panelClosed(id) {
       notify("panelClosed", id);

@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 
 import test_mcp_debug as debug
 from test_mcp_debug import COMMON, TARGET, app, root_key
+from base_sessions import SessionQuestion
 import ide_settings
 import mcp_proxy
 import workspace_mcp
@@ -43,7 +44,7 @@ class Launch(debug.Debugger):
         with workspace_mcp.settings_db(self.ws.home) as db:
             db.execute("INSERT INTO mcp_permissions VALUES (?, 'debugStart', 1)", (self.server.workspace_key,))
 
-    def prepare(self, client="managed"):
+    def prepare(self, client="managed", *, window=True):
         self.grant()
         self.key = self.bind()
         address = self.fake_server()
@@ -58,7 +59,12 @@ class Launch(debug.Debugger):
         self.enterContext(patch.object(self.ws.platform, "local_debug_server", local))
         profile = dict(name="Проба", client=client, auth="application", user="", parameter="",
                        url=address if client == "attach" else "", alias="Test")
-        ide_settings.save(self.ws, dict(bindings={}, selected=0, profiles=[profile]))
+        ide_settings.save(self.ws, dict(bindings={}, selected=0, profiles=[profile] if client else []))
+        if window:
+            self.open_window()
+        return profile
+
+    def open_window(self):
         self.window = self.page()
         self.window.wait_for_function("() => debugTools.pointsSeen() !== '' && $('mcpStatus').dataset.state === 'ready'")
 
@@ -76,21 +82,250 @@ class Launch(debug.Debugger):
     def read(self, **args):
         return self.ask("read", project=self.project, **self.ticket, **args)
 
-    def running(self):
+    def connected_session(self):
         self.assertTrue(self.server.debug_launch.ready.wait(15))
         state = self.read()
         self.assertEqual(state.get("state"), "running", state)
-        self.window.wait_for_function("debugTools.connected()")
         return self.ws.platform.debug_session
+
+    def running(self):
+        session = self.connected_session()
+        self.window.wait_for_function("debugTools.connected()")
+        return session
 
     def test_consent_binding_window_and_busy(self):
         self.assertIn("Разрешить агентам MCP запускать отладку", self.ask("start", owner="a")["error"])
         self.grant()
         self.assertIn("list_projects", self.ask("start", owner="a")["error"])
         self.bind()
-        self.assertIn("Откройте рабочую область", self.ask("start", owner="a")["error"])
+        broken = Mock()
+        broken.sendall.side_effect = OSError("closed")
+        self.server.modules.windows.add(broken)
+        with patch.object(workspace_mcp, "time") as clock:
+            clock.monotonic.return_value = 100
+            self.assertIn("Окно IDE не ответило", self.ask("start", owner="a")["error"])
+            self.assertNotIn(broken, self.server.modules.windows)
+            self.assertIn("повторите debug_start", self.ask("start", owner="a")["error"])
+            clock.monotonic.return_value = 114
+            self.assertIn("повторите debug_start", self.ask("start", owner="a")["error"])
+            reconnected = Mock()
+            self.server.modules.windows.add(reconnected)
+            self.assertIs(self.server.modules.debug(), reconnected)
+            self.server.modules.windows.remove(reconnected)
+            clock.monotonic.return_value = 115
+            self.assertIsNone(self.server.modules.debug())
+        self.check.assert_not_called()
         with patch.object(self.ws.platform, "progress", dict(state="running", message="Обновление")):
             self.assertIn("занята", self.ask("start", owner="a")["error"])
+        self.spawn.assert_not_called()
+
+    def test_headless_matches_f5_profile_rules_and_moved_points(self):
+        profile = self.prepare("ordinary", window=False)
+        other = dict(profile, name="Другой", client="thin", alias="Other")
+        ide_settings.save(self.ws, dict(bindings={}, selected=1, lastLaunched=0, profiles=[profile, other]))
+        rules = dict(errors=False, filters=[dict(text="Ошибка", enabled=True)])
+        self.assertEqual(self.post("/api/debug", op="configure", settings=rules), {})
+        self.points("set", 3, condition="А > 0")
+        self.points("set", 7, enabled=False)
+        self.shift()
+        # A second match further away must not displace the nearest one.
+        with (self.root / COMMON).open("a", encoding="utf-8") as module:
+            module.write("\n    Сообщить(Текст);\n")
+        self.assertEqual(self.lines(), [(4, "А > 0", True), (8, "", False)])
+        self.assertNotIn("warning", self.start())
+        session = self.connected_session()
+        self.assertIn("/RunModeOrdinaryApplication", self.spawn.call_args.args[0])
+        self.assertEqual(session.alias, "Test")
+        self.assertEqual(session.settings["filters"], rules["filters"])
+        self.assertEqual(self.fake.points[0], [(4, "А > 0")])
+        self.assertEqual([p["base"] for p in self.post_get()], [4, 8])
+        self.assertEqual(self.ask("stop", **self.ticket)["state"], "ended")
+        # Compare with a fresh page, before it can inherit settings from a running session.
+        self.open_window()
+        options = self.window.evaluate("async () => { await debugTools.pointsRead(); return debugTools.quickOptions(ideSettings.profile()); }")
+        self.assertEqual(options["profile"], profile)
+        self.assertEqual(options["debugSettings"], session.settings)
+
+    def test_headless_default_client_draft_warning_and_late_window(self):
+        self.prepare(None, window=False)
+        self.points("set", 3)
+        self.points("set", 7)
+        first, missing = self.post_get()
+        self.change(dict(id=first["id"], base=7), dict(id=missing["id"], base=9, code="Б10 = 1;"))
+        path = self.root / COMMON
+        server = self.ws.language(self.ws.dumps[self.project])
+        server.versions[path.as_uri()] = (1, "// private draft\n" + path.read_text("utf-8-sig"))
+        ticket = self.start()
+        self.assertIn("могли остаться черновики", ticket["warning"])
+        self.assertNotIn("private draft", json.dumps(ticket))
+        session = self.connected_session()
+        self.assertEqual(self.read()["warning"], ticket["warning"])
+        self.assertEqual(self.fake.points[0], [(3, None)])
+        self.assertEqual(session.settings["types"], ["ManagedClient", "ServerEmulation", "Server"])
+        self.assertTrue(self.spawn.call_args.args[0][0].name.startswith("1cv8c"))
+        self.assertIn("error", self.ask("stop", owner="other", operationId=ticket["operationId"]))
+        self.fake.stop(3)
+        stopped = self.read(waitSeconds=10)["stops"][0]
+        self.shift()  # The first point moves to 4. The missing code now appears on line 3.
+        self.open_window()
+        self.window.wait_for_function("debugTools.connected() && $('toggleDebug').classList.contains('paused')")
+        points = self.window.evaluate("async () => { await debugTools.pointsRead(); return debugTools.quickOptions().debugSettings.points; }")
+        self.assertEqual([p["line"] for p in points], [3])
+        self.window.evaluate("debugTools.flushed()")
+        self.assertEqual([(p["line"], p["base"]) for p in self.post_get()], [(4, 3), (3, 0)])
+        # Force the late window to send its list even when it matches the initial settings.
+        for expected in ([], [(3, None)]):
+            with self.window.expect_response(lambda r: r.url.endswith("/api/debug") and r.request.post_data_json["op"] == "points"):
+                self.window.evaluate("""document.querySelector('#dbgPoints [data-point="4"] [data-enable]').click()""")
+            self.assertEqual(self.fake.points[-1], expected)
+        self.assertIs(self.ws.platform.debug_session, session)
+        self.assertEqual(self.read()["stops"][0]["stopId"], stopped["stopId"])
+        self.stream.close()
+        self.assertTrue(self.released.wait(5))
+        self.client.terminate.assert_called_once()
+        self.window.wait_for_function("!debugTools.connected()")
+
+    def use_separate_workspace(self):
+        area = self.folder / "Workspace"
+        area.mkdir()
+        self.ws = self.server.workspace = app.Workspace(app.Dump(area))
+        self.addCleanup(self.ws.close)
+        self.server.writer = self.ws.writer
+        self.server.workspace_key = root_key(self.ws.state["workspacePath"])  # Windows may give a short temporary path.
+        self.ws.change(dict(op="project", revision=0, kind="configuration", path=str(self.root)))
+
+    def test_headless_attach_outside_workspace(self):
+        self.use_separate_workspace()
+        self.prepare("attach", window=False)
+        result = self.points("set", 3, project=self.project)
+        self.assertEqual(result["line"], 3)
+        self.start()
+        session = self.connected_session()
+        self.assertEqual(self.fake.points[0], [(3, None)])
+        self.assertEqual(self.ask("stop", project=self.project, **self.ticket)["state"], "ended")
+        self.assertTrue(session.done.is_set())
+        self.check.assert_not_called()
+        self.spawn.assert_not_called()
+        self.assertIn("detachDebugUI", self.fake.log)
+
+    def test_headless_update_requires_a_decision(self):
+        self.prepare(window=False)
+        self.check.return_value = "Загружено, но не применено к базе"
+        self.start()
+        result = self.read(waitSeconds=10)
+        self.assertEqual((result["state"], result["next"], result["message"]),
+                         ("updateRequired", "update_database", self.check.return_value))
+        self.assertIn("confirm=true", self.ask("start", owner="adapter", skipUpdate=True)["error"])
+        self.spawn.assert_not_called()
+        self.start(skipUpdate=True, confirm=True)
+        self.connected_session()
+        self.assertIn("/RunModeManagedApplication", self.spawn.call_args.args[0])
+        self.assertEqual(self.ask("stop", **self.ticket)["state"], "ended")
+
+    def test_headless_busy_question_is_cancelled(self):
+        self.prepare(window=False)
+        question = SessionQuestion(self.ws.state["apps"][0]["base"], "Проверка", [], False)
+
+        def check(folder, base, activity):
+            self.ws.platform.ask_sessions(question, activity)
+            return ""
+
+        self.check.side_effect = check
+        self.start()
+        self.assertIn("Дождитесь завершения сеансов", self.read(waitSeconds=10)["error"])
+        self.assertTrue(question.ready.is_set())
+        self.assertEqual(question.answer, "cancel")
+        self.spawn.assert_not_called()
+
+    def test_headless_lock_without_session_list(self):
+        self.prepare(window=False)
+        self.check.side_effect = ValueError("Infobase is locked")
+        self.start()
+        message = self.read(waitSeconds=10)["error"]
+        self.assertIn("Infobase is locked", message)
+        self.assertIn("Дождитесь завершения сеансов", message)
+        self.spawn.assert_not_called()
+
+    def test_stop_during_headless_question_releases_worker(self):
+        self.prepare(window=False)
+        worker = self.ws.platform
+        question = SessionQuestion(self.ws.state["apps"][0]["base"], "Проверка", [], True)
+
+        def check(folder, base, activity):
+            # Stop before the watcher gets a chance to see the question.
+            with self.ws.guard:
+                worker.question = question
+                worker.progress = dict(state="question", process=activity.snapshot())
+                self.server.debug_launch.stop()
+            return ""
+
+        self.check.side_effect = check
+        self.start()
+        self.assertEqual(self.read(waitSeconds=10)["state"], "ended")
+        self.assertTrue(question.ready.is_set())
+        self.assertEqual(question.answer, "cancel")
+        self.spawn.assert_not_called()
+
+    def test_headless_server_without_url_refuses_like_f5(self):
+        self.prepare(window=False)
+        self.ws.change(dict(op="bind", id=self.key, owner=self.project, revision=self.ws.state["revision"],
+                            base=dict(kind="server", server="localhost", ref="demo", name="Server")))
+        self.start()
+        error = self.read(waitSeconds=10)["error"]
+        self.assertIn("Укажите сервер отладки", error)
+        self.open_window()
+        self.start()
+        self.assertEqual(self.read(waitSeconds=10)["error"], error)
+        self.check.assert_not_called()
+        self.spawn.assert_not_called()
+
+    @contextmanager
+    def checking(self, timeout=15):
+        checking, release = threading.Event(), threading.Event()
+
+        def check(*args):
+            checking.set()
+            self.assertTrue(release.wait(timeout))
+            return ""
+
+        self.check.side_effect = check
+        self.start()
+        try:
+            self.assertTrue(checking.wait(10))
+            yield
+        finally:
+            release.set()
+
+    def test_headless_rechecks_permission_and_rejects_page_commands(self):
+        self.prepare(window=False)
+        with self.checking():
+            reply = self.post("/api/debug", op="launch", operationId=self.ticket["operationId"], error="wrong window")
+            self.assertIn("изменился", reply["error"])
+            with workspace_mcp.settings_db(self.ws.home) as db:
+                db.execute("UPDATE mcp_permissions SET allowed = 0 WHERE workspace = ?", (self.server.workspace_key,))
+        self.assertIn("Разрешить агентам MCP", self.read(waitSeconds=10)["error"])
+        self.spawn.assert_not_called()
+
+    def test_window_opened_during_check_must_check_drafts(self):
+        self.prepare(window=False)
+        with self.checking(timeout=40):
+            self.open_window()
+            debug.open_module(self.window, COMMON)
+            self.window.evaluate("editor.setValue(editor.getValue() + '\\n// draft')")
+            self.window.wait_for_function("active.dirty")
+        self.assertIn("Повторите debug_start", self.read(waitSeconds=10)["error"])
+        self.start()
+        self.assertIn("несохранённые", self.read(waitSeconds=10)["error"])
+        self.check.assert_called_once()
+        self.spawn.assert_not_called()
+
+    def test_window_disconnected_during_check(self):
+        self.prepare(window=False)
+        with self.checking():
+            connection = Mock()
+            with patch.object(workspace_mcp, "select"):
+                self.server.modules.listen(connection)
+        self.assertIn("Повторите debug_start", self.read(waitSeconds=10)["error"])
         self.spawn.assert_not_called()
 
     def test_manual_session_is_never_replaced_or_terminated(self):
@@ -209,24 +444,12 @@ class Launch(debug.Debugger):
 
     def test_revoked_while_checking(self):
         self.prepare()
-        checking, release = threading.Event(), threading.Event()
-
-        def check(*args):
-            checking.set()
-            self.assertTrue(release.wait(15))
-            return ""
-
-        self.check.side_effect = check
-        self.start()
-        try:
-            self.assertTrue(checking.wait(10))
+        with self.checking():
             with self.ws.guard:
                 self.assertEqual(self.server.debug_launch.result["state"], "checking")
             self.assertEqual(self.read()["state"], "checking")
             with workspace_mcp.settings_db(self.ws.home) as db:
                 db.execute("UPDATE mcp_permissions SET allowed = 0 WHERE workspace = ?", (self.server.workspace_key,))
-        finally:
-            release.set()
         self.assertIn("Разрешить агентам MCP запускать отладку", self.read(waitSeconds=15)["error"])
         self.spawn.assert_not_called()
 
@@ -273,7 +496,7 @@ class Launch(debug.Debugger):
         self.client.terminate.assert_called_once()
 
     def test_stop_releases_workspace_guard(self):
-        self.prepare()
+        profile = self.prepare()
         self.start()
         self.running()
         entered, release = threading.Event(), threading.Event()
@@ -288,6 +511,10 @@ class Launch(debug.Debugger):
             stopping = pool.submit(self.ask, "stop", **self.ticket)
             try:
                 self.assertTrue(entered.wait(5))
+                f5 = pool.submit(self.ws.change, dict(op="run", id=self.key, command="debug", profile=profile,
+                                                      revision=self.ws.state["revision"]))
+                with self.assertRaisesRegex(ValueError, "отключите активный отладчик"):
+                    f5.result(timeout=5)
                 self.assertFalse(pool.submit(self.ws.busy).result(timeout=5))
                 rival = pool.submit(self.ask, "start", owner="other")
                 self.assertIn("завершается", rival.result(timeout=5)["error"])
@@ -374,19 +601,33 @@ class Launch(debug.Debugger):
         with patch.object(session, "discover", side_effect=ValueError("Нет ответа")):
             self.post("/api/debug", op="configure", session=session.http.uid,
                       settings=dict(types=["Server"], users=[], errors=False, filters=[]))
+            self.assertEqual(self.ask("read", owner="first", waitSeconds=10)["error"], "Нет ответа")
             self.assertEqual(self.ask("read", owner="first")["error"], "Нет ответа")
             stopped = self.wait_for_new_event(session, lambda: self.fake.stop(7))
             self.assertEqual(stopped["stops"][0]["line"], 7)
+            self.assertEqual(stopped["error"], "Нет ответа")
+
+    def test_listener_error_until_next_successful_ping(self):
+        self.debug()
+        session = self.session1c
+        send, recover = session.http.send, threading.Event()
+
+        def interrupt(command, *args, **kwargs):
+            if command == "pingDebugUIParams" and not recover.is_set():
+                raise ValueError("Нет связи")
+            return send(command, *args, **kwargs)
+
+        with patch.object(session.http, "send", interrupt):
+            self.assertEqual(self.ask("read", owner="first", waitSeconds=10)["error"], "Нет связи")
+            self.assertEqual(self.ask("read", owner="first")["error"], "Нет связи")
+            recover.set()
+            self.fake.stop(3)
+            stopped = self.ask("read", owner="first", waitSeconds=10)
+            self.assertEqual(stopped["stops"][0]["line"], 3)
             self.assertNotIn("error", stopped)
 
     def test_attach_and_listener_error_outside_workspace(self):
-        area = self.folder / "Workspace"
-        area.mkdir()
-        self.ws = self.server.workspace = app.Workspace(app.Dump(area))
-        self.addCleanup(self.ws.close)
-        self.server.writer = self.ws.writer
-        self.server.workspace_key = root_key(area)
-        self.ws.change(dict(op="project", revision=0, kind="configuration", path=str(self.root)))
+        self.use_separate_workspace()
         self.prepare("attach")
         self.start()
         session = self.running()
@@ -405,13 +646,18 @@ class Launch(debug.Debugger):
     def test_proxy_does_not_register_owner_tools(self):
         with patch.object(mcp_proxy.Connection, "start_adapter"), patch.object(mcp_proxy.Connection, "run", lambda c: None):
             proxy = mcp_proxy.Connection(dict(address="https://localhost", token="0" * 64, full=True), self.server)
-        script = debug.TOOLS.split("const answers =")[0].replace(
+        script = debug.TOOLS.replace(
             "globalThis.tools", "process.argv.splice(4, 1, ...JSON.parse(process.argv[4]).flags); globalThis.tools")
-        names = self.node(script + "console.log(JSON.stringify([...tools.keys()]));",
-                          dict(calls=[], zod=debug.ZOD.as_uri(), flags=proxy.command[4:]))
+        script = script.replace("const answers = []", "const answers = [[...tools.keys()]]")
+        calls = [("debug_read", dict(projectName=self.name)),
+                 ("debug_control", dict(projectName=self.name, action="over", stopId="x"))]
+        names, read, step = self.node(script, dict(calls=calls, zod=debug.ZOD.as_uri(), flags=proxy.command[4:]))
         self.assertIn("debug_read", names)
         self.assertNotIn("debug_start", names)
         self.assertNotIn("debug_stop", names)
+        self.assertIn("F5", read["next"])
+        self.assertNotIn("debug_start", read["next"])
+        self.assertEqual(step["error"], read["next"])
 
     @unittest.skipUnless(shutil.which("node") and debug.ZOD.exists(), "The tools need Node.js and zod")
     def test_stdio_adapter(self):

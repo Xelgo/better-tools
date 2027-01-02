@@ -496,6 +496,21 @@ class Agent(Debugger):
         self.points("remove", 3)
         self.assertEqual(self.lines(), [])
 
+    def test_edit_and_remove_use_the_nearest_equal_line(self):
+        self.points("set", 3, condition="Текст = 1")
+        uid = self.post_get()[0]["id"]
+        file = self.root / COMMON
+        text = file.read_text("utf-8-sig")
+        file.write_text(text.replace("КонецПроцедуры", "А = 1;\nСообщить(Текст);\nКонецПроцедуры"), encoding="utf-8")
+        # The old position is equally far from lines 3 and 5. The window chooses 3.
+        self.change(dict(id=uid, line=4))
+        self.assertEqual(self.lines(), [(3, "Текст = 1", True)])
+        self.points("set", 3, enabled=False)
+        self.assertEqual(self.lines(), [(3, "Текст = 1", False)])
+        self.change(dict(id=uid, line=4))
+        self.assertTrue(self.points("remove", 3)["removed"])
+        self.assertEqual(self.lines(), [])
+
     def test_enabling_a_call_needs_consent(self):
         self.debug()
         self.points("set", 3, condition="Удалить(Текст)", enabled=False, confirm=True)

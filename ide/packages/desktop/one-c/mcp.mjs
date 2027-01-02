@@ -633,7 +633,7 @@ const waitSeconds = z.int().min(0).max(30);
 const operationId = z.string().min(1);
 tool(
   "debug_start",
-  'Запустить отладку в открытой IDE с профилем F5. В стартере нужно разрешение "Разрешить агентам MCP запускать отладку". По умолчанию используется основное приложение проекта. Точки ставьте заранее через debug_breakpoints. Попросите пользователя выполнить нужное действие в 1С. Передайте operationId в debug_read с waitSeconds=20. При updateRequired согласуйте с пользователем обновление через update_database или запуск без обновления. В конце вызовите debug_stop. При разрыве подключения или перезапуске процесса MCP IDE закрывает клиент 1С.',
+  'Запустить отладку с профилем F5. В стартере нужно разрешение "Разрешить агентам MCP запускать отладку". Открытое окно IDE проверяет черновики. Без окна служба использует сохранённые файлы, настройки и точки останова. По умолчанию используется основное приложение проекта. Точки ставьте заранее через debug_breakpoints. Попросите пользователя выполнить нужное действие в 1С. Передайте operationId в debug_read с waitSeconds=20. При updateRequired согласуйте с пользователем обновление через update_database или запуск без обновления. В конце вызовите debug_stop. При разрыве подключения или перезапуске процесса MCP служба закрывает клиент 1С.',
   {
     projectName: z.string(), applicationId: z.string().min(1).optional().describe("Из list_projects"),
     skipUpdate: z.boolean().optional().describe('Как "Запустить без обновления" в IDE. Код в базе может отличаться от исходников. Требует confirm=true.'),
@@ -664,7 +664,7 @@ tool(
     waitSeconds: waitSeconds.default(0),
     confirm,
   },
-  (args) => debug(api, "read", args),
+  (args) => debug(api, "read", { ...args, sharedAdapter }),
   false,
 );
 tool(
@@ -677,7 +677,7 @@ tool(
     waitSeconds: waitSeconds.default(10),
     confirm,
   },
-  (args) => debug(api, "control", args),
+  (args) => debug(api, "control", { ...args, sharedAdapter }),
   false,
 );
 tool(
