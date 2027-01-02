@@ -193,24 +193,47 @@ class EditorZoom(Browser):
         with self.session() as page:
             open_module(page, COMMON)
             page.evaluate("""() => {
-                window.btDesktop = {panelWindows: true, closed: [], titled: [],
+                Object.defineProperty(navigator, "platform", {get: () => "MacIntel"});
+                window.btDesktop = {panelWindows: true, closed: [], titled: [], keys: [],
+                    menuKey(id, key) { this.keys.push([id, key]); },
                     panelClosed(id) { this.closed.push(id); },
                     panelTitle(id, title) { this.titled.push([id, title]); }};
             }""")
             with page.expect_popup() as event:
                 page.click("#navigator .panelDetach")
             window = event.value
-            self.assertRegex(window.url, r"^about:blank#bt-panel=navigator&width=\d+&height=\d+$")
+            first = page.evaluate("window.btDesktop.titled[0][0]")
+            self.assertRegex(first, r"^[A-Za-z][A-Za-z0-9]{0,47}$")
+            self.assertRegex(window.url, rf"^about:blank#bt-panel={first}&width=\d+&height=\d+$")
+            self.assertEqual(window.evaluate("window.name"), "bt-panel-navigator-" + first)
             expect(window.locator("#navigator")).to_be_visible()
             self.assertEqual(window.evaluate("document.title"), "Навигатор · Better Tools")
             self.assertEqual(page.evaluate("window.btDesktop.titled"),
-                             [["navigator", "Навигатор · Better Tools"]])
+                             [[first, "Навигатор · Better Tools"]])
             # The shell closes the window itself: the page only reports the panel back.
             window.click("#navigator .panelDetach")
             expect(page.locator("#navigator")).to_be_visible()
             self.assertFalse(window.is_closed())
-            self.assertEqual(page.evaluate("window.btDesktop.closed"), ["navigator"])
+            self.assertEqual(page.evaluate("window.btDesktop.closed"), [first])
+
+            # A late PanelReturn for the first window must not pull the next one back.
+            with page.expect_popup() as event:
+                page.click("#navigator .panelDetach")
+            second_window = event.value
+            second = page.evaluate("window.btDesktop.titled[1][0]")
+            self.assertNotEqual(first, second)
+            self.assertRegex(second_window.url, rf"^about:blank#bt-panel={second}&width=\d+&height=\d+$")
+            page.evaluate("id => window.oneCPanelClose(id)", first)
             window.close()
+            expect(second_window.locator("#navigator")).to_be_visible()
+            self.assertEqual(page.evaluate("window.btDesktop.closed"), [first])
+            second_window.evaluate("""document.body.dispatchEvent(new KeyboardEvent("keydown",
+                {code: "KeyH", key: "h", metaKey: true, bubbles: true, cancelable: true}))""")
+            self.assertEqual(page.evaluate("window.btDesktop.keys"), [[second, "h"]])
+            page.evaluate("id => window.oneCPanelClose(id)", second)
+            expect(page.locator("#navigator")).to_be_visible()
+            self.assertEqual(page.evaluate("window.btDesktop.closed"), [first, second])
+            second_window.close()
 
     def test_external_project_and_pinned_tab(self):
         addon = self.folder / "addon"
