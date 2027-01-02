@@ -683,7 +683,7 @@ class Platform:
             autonomous_apply_sessions,
             autonomous_http_sessions,
             autonomous_session_command,
-            diagnose, safe_text,
+            answer_text, diagnose,
             supports_termination,
         )
         from process_log import PlatformFailure, command_name
@@ -697,6 +697,8 @@ class Platform:
             http_sessions = {}
             command = command_name(flags, execution.ibcmd)
             activity.step(action, command.replace("1cv8 DESIGNER ", session.label + " · ", 1) if session else command)
+            # Список мешающих сеансов относится только к прошлой попытке.
+            activity.database_update.pop("blockedSessions", None)
             try:
                 return execution.run(folder, base, common, title, flags, activity, self._event)
             except PlatformFailure as exc:
@@ -705,18 +707,18 @@ class Platform:
                 if execution.ibsrv and exc.reason in {"canceled", "cancel"}:
                     # 旧版本遇到 HTTP 会话时会直接取消应用，需从同一 ibsrv 读取会话。
                     activity.close_step("question")
-                    message = safe_text(base, str(exc))
+                    message = answer_text(base, str(exc), activity)
                     pending = update.pending_file(target) if target is not None else None
                     try:
                         http_sessions, retried = autonomous_apply_sessions(session, activity, pending)
                         activity.close_step("done")
                     except ValueError as error:
                         activity.close_step("error")
-                        message += tr("\nСписок сеансов недоступен. {str}", {'str': (str(error))})
+                        message += tr("\nСписок сеансов недоступен. {str}", {'str': answer_text(base, str(error), activity)})
                     if retried:
                         action = tr("{title} · Повторное применение", {'title': title})
                         continue
-                    rows = safe_text(base, "\n".join(http_sessions.values())).splitlines() or None
+                    rows = list(http_sessions.values()) or None
                 else:
                     message, rows = diagnose(folder, base, exc, activity, for_apply=True)
                 if rows is None:
@@ -839,8 +841,8 @@ class Platform:
                 activity.done += 1
                 if not plan:
                     completed.append(tr("Нет изменений. Загрузка не требуется."))
-                elif self.before_update and not tracking:
-                    self.before_update(base, activity)
+                elif self.before_update:
+                    self.before_update(base, activity, tracking)
             with publish(folder, base, activity) if publish else nullcontext() as attach:
                 for number, (title, flags) in enumerate(plan):
                     if update and server_database.autonomous(base) and number in update.load_steps:

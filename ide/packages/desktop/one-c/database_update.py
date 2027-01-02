@@ -240,7 +240,8 @@ def database_update(ws, body):
     token = body.get("reviewToken")
     decision = body.get("decision")
     if platform.progress["state"] == "question" and action == "resolve":
-        if decision == "terminate":
+        # Where the window cannot end sessions, the permission would not help: answer_sessions refuses.
+        if decision == "terminate" and platform.progress["sessions"]["decision"] == "terminate":
             if not termination_allowed(ws):
                 raise ValueError(permission_hint())
             check_debug_client(ws, platform.sync_app["base"])

@@ -40,8 +40,10 @@ def supports_termination(folder, base):
 
 def lock_error(message):
     text = message.casefold()
-    return any(part in text for part in (
-        "блокировки информационной базы", "блокировка информационной базы", "монопольн",
+    # Имя в коде и цитата исходной строки в ошибке модуля не говорят о занятой базе.
+    said = "\n".join(line for line in text.splitlines() if "<<?>>" not in line)
+    return bool(re.search(r"(?<!\w)монопольн[а-я]{0,3}(?!\w)", said)) or any(part in text for part in (
+        "блокировки информационной базы", "блокировка информационной базы",
         "уже открыта конфигуратором", "исключительной блокировки", "exclusive lock",
         "exclusive access", "infobase is locked", "infobase lock",
     ))
@@ -89,6 +91,11 @@ def safe_text(base, text):
     return re.sub(r'(?im)(?:\b(?:password|пароль|pwd)"?\s*[:=]|(?:^|\s)/P\s+).*', " […]", text)
 
 
+def answer_text(base, text, activity):
+    """A person reads the text of 1C whole. An agent never gets the password of a connection string."""
+    return safe_text(base, text) if activity.database_update else text
+
+
 def cluster_sessions(folder, base, activity=None, *, for_apply=False):
     host, _, port = base["server"].partition(":")
     endpoint = host + ":1545"
@@ -100,10 +107,10 @@ def cluster_sessions(folder, base, activity=None, *, for_apply=False):
     output = rac(folder, endpoint, "session", "list", option, "--infobase=" + db, activity=activity)
     rows = server_rows(output, db, for_apply=for_apply)
     if rows is not None:
-        return safe_text(base, "\n".join(rows)).splitlines()
+        return rows
     if activity and activity.database_update:
         # Designer blocks forced apply. Keep the list for the MCP error, without a question token.
-        activity.database_update["blockedSessions"] = safe_text(base, "\n".join(server_rows(output, db))).splitlines()
+        activity.database_update["blockedSessions"] = server_rows(output, db)
     return None
 
 
@@ -166,7 +173,7 @@ def autonomous_sessions(agent, activity):
     if activity.database_update:
         activity.database_update.pop("blockedSessions", None)
         if not alone and not clients:
-            activity.database_update["blockedSessions"] = safe_text(agent.base, "\n".join(server_rows(output))).splitlines()
+            activity.database_update["blockedSessions"] = server_rows(output)
     return clients, alone
 
 
@@ -217,7 +224,7 @@ def active_sessions(message):
 
 def diagnose(folder, base, failure, activity, for_apply=False):
     """None denotes no session question. A file lock may have an explicit report without details."""
-    message = safe_text(base, str(failure))
+    message = answer_text(base, str(failure), activity)
     output = failure.output
     if designer_busy(output):
         if activity.database_update:
@@ -242,7 +249,7 @@ def diagnose(folder, base, failure, activity, for_apply=False):
             if rows is None:
                 return tr("Не удалось открыть базу на конфигурирование.\n{message}", {'message': message}), None
         except (ValueError, OSError) as error:
-            message += tr("\nСписок сеансов недоступен. {str}", {'str': safe_text(base, str(error))})
+            message += tr("\nСписок сеансов недоступен. {str}", {'str': answer_text(base, str(error), activity)})
     elif base.get("useStandalone"):
         message = tr("Не удалось открыть базу на конфигурирование через ibcmd.\n{message}", {'message': message})
     if not rows and activity.database_update:
