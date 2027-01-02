@@ -91,11 +91,17 @@ def ready(folder, version):
         return current
 
 
-def removable(folder):
+def removable(folder, *, damaged=False):
     # Called only under the cache's initialize.lock. No new readers can join.
-    record = json.loads(checked(folder / "ready").read_bytes())
-    if record.get("owner") != owner(folder):
-        return False
+    try:
+        record = json.loads(checked(folder / "ready").read_bytes())
+    except (FileNotFoundError, ValueError):
+        # A power failure can leave the package being replaced without a readable record.
+        if not damaged:
+            raise
+    else:
+        if record.get("owner") != owner(folder):
+            return False
     for path in folder.iterdir():
         info = checked(path).lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -120,11 +126,14 @@ def prune(current):
             if not lock.is_file() or lock.stat().st_nlink != 1:
                 continue
             with exclusive_lock(lock, ""):
-                for path in cache.iterdir():
-                    if path != current and re.fullmatch("names-[0-9]+", path.name):
-                        with suppress(*ERRORS):
-                            if removable(checked(path)):
-                                shutil.rmtree(path)
+                for path in list(cache.iterdir()):
+                    with suppress(*ERRORS):
+                        # Builders hold this lock too, so a stage found here is left from a crash.
+                        if re.fullmatch("stage-[0-9a-f]{32}", path.name):
+                            shutil.rmtree(checked(path))
+                        elif path != current and re.fullmatch("names-[0-9]+", path.name) and removable(checked(path)):
+                            # An interrupted removal must not leave half a package under its name.
+                            shutil.rmtree(path.rename(cache / ("stage-" + uuid4().hex)))
 
 
 @contextmanager
@@ -214,7 +223,7 @@ def prepare(local, release, executable, stopped, waiting, preparing, *, install=
             return None
         if current := ready(target, version):
             return current
-        if target.exists() and not removable(target):
+        if target.exists() and not removable(target, damaged=True):
             return None
         preparing()
         base = base_package(shared, local, hashes, version)
@@ -226,7 +235,7 @@ def prepare(local, release, executable, stopped, waiting, preparing, *, install=
             if stopped.is_set():
                 return None
             if target.exists():
-                if not removable(checked(target)):
+                if not removable(checked(target), damaged=True):
                     return None
                 _publish_write(target, stage / "old")
             _publish_write(output, target)

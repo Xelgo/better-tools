@@ -330,6 +330,34 @@ class HelpCache(unittest.TestCase):
         self.assertEqual(self.start().folder, first.folder)
         self.assertEqual(path.read_bytes(), raw)
 
+    def test_unreadable_record_is_rebuilt_and_stages_removed(self):
+        self.cli()
+        first = self.start()
+        first.lease.close()
+        raw = (first.folder / corpus.DATA).read_bytes()
+        record = first.folder / "ready"
+        for damage in (lambda: record.write_bytes(b""), lambda: record.rename(self.root / "moved")):
+            with self.subTest(damage):
+                stage = first.folder.parent / ("stage-" + "b" * 32)
+                (stage / "old").mkdir(parents=True)
+                (stage / "old" / corpus.DATA).write_bytes(raw)
+                damage()
+                again = self.start()
+                again.lease.close()
+                self.assertEqual(again.folder, first.folder)
+                self.assertEqual((again.folder / corpus.DATA).read_bytes(), raw)
+                self.assertFalse(stage.exists())
+
+    def test_damaged_package_with_user_files_stays(self):
+        self.cli()
+        first = self.start()
+        first.lease.close()
+        (first.folder / "ready").write_bytes(b"")
+        extra = first.folder / "other"
+        extra.write_bytes(b"user")
+        self.assertIsNone(prepare(self.local))
+        self.assertEqual(extra.read_bytes(), b"user")
+
     def test_prune_skips_another_ide_and_unowned_files(self):
         source = self.cached()
         old = self.start(None)
