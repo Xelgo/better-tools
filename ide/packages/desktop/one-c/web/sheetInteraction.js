@@ -2,14 +2,14 @@
 // Copyright (c) 2026 1c-form-viewer contributors. MIT, see licenses/BSLEdit/LICENSE.
 // Keep BetterTools' draft and undo stack as the only source of editable state.
 window.bindSheetInteraction=function({viewport,grid,field,drawings,valid,readOnly,columns,key,select,
-    extent,moveArea,cellChange,history,render,remember,resize,clear,shift,widthPx,heightPx,structure,selection,model,change}) {
+    extent,moveArea,cellChange,history,render,finishInput,remember,resize,clear,shift,widthPx,heightPx,structure,selection,model,change}) {
   let drag,session,beforeRedo;
   const focus=()=>viewport.focus({preventScroll:true});
   const zoom=()=>Number(grid.style.zoom)||1;
   function refresh(t) {
     if (!valid(t) || !t.reflow) return;
     remember(t);
-    render(t);
+    finishInput(t);
   }
   function finish(e,t) {
     if (e.isComposing || e.key==="Enter" && (e.altKey || e.shiftKey)) return;

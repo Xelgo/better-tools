@@ -1,9 +1,11 @@
 // Geometry and XML extents are independent. Keep only the visible part of
 // large grids in the DOM, with a margin for keyboard navigation and dragging.
 window.sheetViewport=function({viewport,grid,row,columns,key,valid,element,box,
-    geometry,paintCell,paintDrawings,readOnly,sync,remember}) {
+    geometry,appendRows,paintCell,paintDrawings,readOnly,sync,remember}) {
   const z=()=>Number(grid.style.zoom)||1;
   const headHeight=23;
+  // One visible sheet. Never retain a detached DOM per open document.
+  let current;
   function ensure(t,r,c) {
     const s=t.sheet, g=columns(t,r), limits=s.limits;
     const height=Math.min(limits.rows,Math.max(s.viewHeight,r+1));
@@ -20,15 +22,25 @@ window.sheetViewport=function({viewport,grid,row,columns,key,valid,element,box,
     let changed=false;
     if (scrollTop+clientHeight>=scrollHeight-120*z())
       changed=ensure(t,s.viewHeight+Math.ceil(clientHeight/z()/17)+24,0);
+    let wider=false;
     if (t.scale!=="fit" && scrollLeft+clientWidth>=scrollWidth-220*z()) {
       const n=Math.ceil(clientWidth/z()/63)+8;
       for (const g of Object.values(s.grids)) {
         const next=Math.min(s.limits.columns,g.viewSize+n);
-        if (next!==g.viewSize) changed=true;
+        if (next!==g.viewSize) wider=true;
         g.viewSize=next;
       }
     }
-    return changed;
+    if (wider) return true;
+    if (changed) {
+      if (!t.geometry.sizes.has("") || s.merges.some(m=>m.r<0)) return true;
+      appendRows(t,t.geometry);
+      const tops=t.geometry.tops;
+      grid.style.height=tops.at(-1)+"px";
+      grid.setAttribute("aria-rowcount",s.viewHeight);
+      current.nums.style.height=(tops.at(-1)-tops[0])+"px";
+    }
+    return false;
   }
   function layout(t) {
     if (t.scale!=="whole") {
@@ -38,7 +50,7 @@ window.sheetViewport=function({viewport,grid,row,columns,key,valid,element,box,
       if (t.scale!=="fit") for (const g of Object.values(s.grids))
         g.viewSize=Math.min(s.limits.columns,Math.max(g.viewSize,Math.ceil(viewport.clientWidth/scale/63)+8));
     }
-    t.geometry=geometry(t);
+    t.geometry=geometry(t,Number(t.scale)?viewport.clientWidth*100/Number(t.scale)+300:0);
     const {rail,gutter,tops,maxWidth}=t.geometry;
     grid.style.setProperty("--rail",rail+"px");
     grid.style.setProperty("--gutter",gutter+"px");
@@ -63,9 +75,12 @@ window.sheetViewport=function({viewport,grid,row,columns,key,valid,element,box,
   function header(t) {
     const {r,c}=t.selection, {sizes,tops}=t.geometry;
     const xs=sizes.get(row(t,r).grid);
-    const head=grid.querySelector(".mxHeading");
-    if (!head) return;
-    const [left,right]=t.window.cols.get(row(t,r).grid);
+    const {head,cols}=current;
+    const writable=!readOnly(t);
+    if (current.headerXs===xs && current.writable===writable) return;
+    current.headerXs=xs;
+    current.writable=writable;
+    const [left,right]=cols.get(row(t,r).grid);
     head.querySelectorAll(".mxCol,.mxCorner").forEach(el=>el.remove());
     if (!t.noHeaders) for (let i=left;i<right;i++) {
       if (xs[i]===xs[i+1]) continue;
@@ -93,62 +108,149 @@ window.sheetViewport=function({viewport,grid,row,columns,key,valid,element,box,
         const tag=box(element(head,"mxTitle",a.name),left,a.lane*21,right-left,21);
         tag.dataset.area=a.index;
         tag.title=a.name+" · "+(a.c+1)+"–"+(a.right+1);
-        for (const x of [left,right]) box(element(frag,"mxEdge vert"),x,y,0,b-y);
-        for (const top of [y,b]) box(element(frag,"mxEdge"),left,top,right-left,0);
-      }
-    }
-  }
-  function paint(t,force=false) {
-    const {sizes,tops,gutter,rail,maxWidth,covered}=t.geometry;
-    const x=viewport.scrollLeft/z(),y=viewport.scrollTop/z(),w=viewport.clientWidth/z(),h=viewport.clientHeight/z();
-    const last=grid.offsetHeight;
-    const full=t.sheet.viewHeight*Math.max(...Array.from(sizes.values(),xs=>xs.length-1))<6000;
-    const [start,end]=full?[0,t.sheet.viewHeight]:bounds(tops,y,h,12);
-    const cols=new Map();
-    for (const [gid,xs] of sizes) cols.set(gid,full?[0,xs.length-1]:bounds(xs,x,w,5));
-    if (!force && start===t.window?.start && end===t.window.end &&
-        [...cols].every(([id,[a,b]])=>a===t.window.cols.get(id)?.[0] && b===t.window.cols.get(id)?.[1])) return false;
-    t.window={start,end,cols};
-    const frag=document.createDocumentFragment();
-    const head=element(frag,"mxHeading");
-    head.style.width=maxWidth+"px";
-    const nums=element(frag,"mxNums");
-    nums.style.height=Math.max(0,last-tops[0])+"px";
-    const origins=new Set();
-    for (let r=start;r<end;r++) {
-      if (tops[r+1]===tops[r]) continue;
-      const gid=row(t,r).grid, xs=sizes.get(gid), [left,right]=cols.get(gid);
-      if (!t.noHeaders) {
-        const num=box(element(nums,"mxNum",r+1),rail,tops[r]-tops[0],gutter-rail,tops[r+1]-tops[r]);
-        num.dataset.row=r;
-        if (!readOnly(t)) element(num,"mxGrip");
-      }
-      for (let c=left;c<right;c++) {
-        if (xs[c]===xs[c+1]) continue;
-        const m=covered.get(key(r,c));
-        if (!m) paintCell(t,frag,r,c,xs);
-        else if ((m.r<start || m.c<left) && !origins.has(m)) {
-          origins.add(m);
-          paintCell(t,frag,m.r,m.c,xs);
+        for (const x of [left,right]) {
+          const edge=box(element(frag,"mxEdge vert"),x,y,0,b-y);
+          if (a.end<0) edge.style.height="calc(100% - "+y+"px)";
+        }
+        for (const top of [y,b]) {
+          const edge=box(element(frag,"mxEdge"),left,top,right-left,0);
+          if (a.end<0 && top===b) edge.style.top="100%";
         }
       }
     }
-    const settings=sheetPrint.options(t);
-    for (const i of settings.horizontalPageBreak)
-      if (tops[i]!==undefined) box(element(frag,"mxBreak"),gutter,tops[i],maxWidth-gutter,0);
-    for (const i of settings.verticalPageBreak) {
-      const x=sizes.get("")?.[i];
-      if (x!==undefined) box(element(frag,"mxBreak vert"),x,tops[0],0,last-tops[0]);
+  }
+  function selectedHeader(t,axis,i) {
+    const band=t.band;
+    if (band?.axis!==axis) return i===(axis==="row"?t.selection.r:t.selection.c);
+    return i>=Math.min(band.start,band.end) && i<=Math.max(band.start,band.end);
+  }
+  function highlightRow(t,r,{cells,num}) {
+    num?.classList.toggle("sel",selectedHeader(t,"row",r));
+    const {rect:a,used}=current;
+    const gid=row(t,r).grid;
+    const inRows=(t.end || t.band) && (a.r<0 ? r<used.height && gid===a.grid : a.r<=r && r<=a.end);
+    if (!inRows && r!==t.selection.r) return;
+    for (const el of cells.children) {
+      const id=el.dataset.cell,c=Number(id.slice(id.indexOf(":")+1));
+      if (r===t.selection.r && c===t.selection.c) el.classList.add("picked");
+      if (inRows && (a.c<0 ? c<used.widths.get(gid) : a.c<=c && c<=a.right)) el.classList.add("inRange");
     }
-    paintDrawings(t,frag);
-    names(t,head,nums,frag);
-    const previous=grid.querySelector(".mxWindow");
+  }
+  function highlight(t,rect,used) {
+    header(t);
+    current.rect=rect;
+    current.used=used;
+    for (const el of current.head.querySelectorAll(".mxCol"))
+      el.classList.toggle("sel",selectedHeader(t,"col",+el.dataset.col));
+    for (const el of current.layer.querySelectorAll(".picked,.inRange")) el.classList.remove("picked","inRange");
+    for (const [r,entry] of current.rows) highlightRow(t,r,entry);
+  }
+  function createLayer(t,cols) {
+    const {tops,gutter,maxWidth}=t.geometry;
     const layer=document.createElement("div");
     layer.className="mxWindow";
-    layer.append(frag);
-    if (previous) previous.replaceWith(layer);
-    else grid.prepend(layer);
-    return true;
+    const head=element(layer,"mxHeading");
+    head.style.width=maxWidth+"px";
+    const nums=element(layer,"mxNums");
+    nums.style.height=Math.max(0,parseFloat(grid.style.height)-tops[0])+"px";
+    const settings=sheetPrint.options(t);
+    for (const i of settings.horizontalPageBreak)
+      if (tops[i]!==undefined) box(element(layer,"mxBreak"),gutter,tops[i],maxWidth-gutter,0);
+    for (const i of settings.verticalPageBreak) {
+      const x=t.geometry.sizes.get("")?.[i];
+      if (x!==undefined) box(element(layer,"mxBreak vert"),x,tops[0],0).style.bottom="0";
+    }
+    paintDrawings(t,layer);
+    names(t,head,nums,layer);
+    return {layer,head,nums,cols,rows:new Map()};
+  }
+  function makeCells(t,r) {
+    const {sizes,covered}=t.geometry;
+    const gid=row(t,r).grid, xs=sizes.get(gid), [left,right]=current.cols.get(gid);
+    const cells=document.createElement("div");
+    cells.className="mxRow";
+    cells.setAttribute("role","row");
+    cells.setAttribute("aria-rowindex",r+1);
+    let first=true;
+    for (let c=left;c<right;c++) {
+      if (xs[c]===xs[c+1]) continue;
+      const m=covered.get(key(r,c));
+      if (!m) paintCell(t,cells,r,c,xs);
+      else if (first && m.r===r) paintCell(t,cells,r,m.c,xs);
+      first=false;
+    }
+    return cells;
+  }
+  function refreshRow(t,r) {
+    const entry=current.rows.get(r);
+    if (!entry) return;
+    const cells=makeCells(t,r);
+    entry.cells.replaceWith(cells);
+    entry.cells=cells;
+  }
+  function paintRows(t,start,end) {
+    const {tops,covered,sizes}=t.geometry;
+    const {layer,rows,cols}=current;
+    const wanted=new Set();
+    let first=start;
+    while (first<end && tops[first+1]===tops[first]) first++;
+    // A tall merge may begin well above this window. Keep its origin exactly once.
+    if (covered.size && first<end) {
+      const gid=row(t,first).grid, xs=sizes.get(gid), [left,right]=cols.get(gid);
+      for (let c=left;c<right;c++) {
+        if (xs[c]===xs[c+1]) continue;
+        const m=covered.get(key(first,c));
+        if (m && m.r<first) wanted.add(m.r);
+      }
+    }
+    for (let r=first;r<end;r++) if (tops[r+1]!==tops[r]) wanted.add(r);
+    for (const [r,entry] of rows) if (!wanted.has(r)) {
+      entry.cells.remove();
+      entry.num?.remove();
+      rows.delete(r);
+    }
+    const {gutter,rail}=t.geometry;
+    let next;
+    for (const r of [...wanted].reverse()) {
+      let entry=rows.get(r);
+      if (!entry) {
+        const cells=makeCells(t,r);
+        layer.insertBefore(cells,next?.cells || null);
+        let num;
+        if (!t.noHeaders) {
+          num=box(document.createElement("div"),rail,tops[r]-tops[0],gutter-rail,tops[r+1]-tops[r]);
+          num.className="mxNum";
+          num.textContent=r+1;
+          num.dataset.row=r;
+          if (!readOnly(t)) element(num,"mxGrip");
+          current.nums.insertBefore(num,next?.num || null);
+        }
+        entry={cells,num};
+        rows.set(r,entry);
+        if (current.rect) highlightRow(t,r,entry);
+      }
+      next=entry;
+    }
+  }
+  function paint(t,force=false) {
+    const {sizes,tops}=t.geometry;
+    const x=viewport.scrollLeft/z(),y=viewport.scrollTop/z(),w=viewport.clientWidth/z(),h=viewport.clientHeight/z();
+    const [start,end]=bounds(tops,y,h,12);
+    const cols=new Map();
+    for (const [gid,xs] of sizes) cols.set(gid,bounds(xs,x,w,5));
+    const rebuild=force || !current || [...cols].some(([id,[a,b]])=>
+      a!==current.cols.get(id)?.[0] || b!==current.cols.get(id)?.[1]);
+    if (!rebuild && start===current.start && end===current.end) return false;
+    const previous=current?.layer;
+    if (rebuild) current=createLayer(t,cols);
+    current.start=start;
+    current.end=end;
+    paintRows(t,start,end);
+    if (rebuild) {
+      if (previous?.parentNode===grid) previous.replaceWith(current.layer);
+      else grid.prepend(current.layer);
+    }
+    return rebuild;
   }
   function update(t) {
     if (!valid(t) || !t.geometry || !viewport.clientWidth) return;
@@ -167,5 +269,5 @@ window.sheetViewport=function({viewport,grid,row,columns,key,valid,element,box,
     frame=requestAnimationFrame(()=>{frame=0;update(active);});
   }
   viewport.addEventListener("scroll",schedule);
-  return {layout,paint,header,ensure,schedule};
+  return {layout,paint,refreshRow,highlight,ensure,schedule};
 };

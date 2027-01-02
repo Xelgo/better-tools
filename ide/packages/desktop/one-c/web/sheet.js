@@ -41,10 +41,10 @@ window.sheetEditor = (() => {
     t.scroll=[viewport.scrollLeft/z,viewport.scrollTop/z];
     t.sheetQuery=search.value;
   }
-  const {widthPx,heightPx,edges,format,model,display,width,geometry,element,box,color,paintCell,paintDrawings}=
+  const {widthPx,heightPx,edges,format,model,display,width,geometry,appendRows,rowHeight,element,box,color,paintCell,paintDrawings}=
     window.sheetLayout({row,columns,areas,key,rowKey});
   const view=window.sheetViewport({viewport,grid,row,columns,key,valid,element,box,
-    geometry,paintCell,paintDrawings,readOnly,sync,remember});
+    geometry,appendRows,paintCell,paintDrawings,readOnly,sync,remember});
   function trimView(t) {
     const s=t.sheet, used=extent(t,true);
     for (const [id,g] of Object.entries(s.grids))
@@ -204,7 +204,7 @@ window.sheetEditor = (() => {
     for (const tag of grid.querySelectorAll(".mxArea,.mxTitle"))
       tag.classList.toggle("sel",tag.dataset.area===String(area?.index));
     $("sheetLock").hidden=!!t.support && t.sheet.writable && !m.special;
-    $("sheetLock").innerHTML=icon("lock") + " " + esc(tr("Только чтение"));
+    if (!$("sheetLock").firstChild) $("sheetLock").innerHTML=icon("lock") + " " + esc(tr("Только чтение"));
     $("sheetLock").title=t.sheet.writable?"":tr("Этот вид XML редактор не записывает");
     field.value=m.value;
     field.disabled=$("sheetType").disabled=$("sheetSize").disabled=!!locked;
@@ -224,23 +224,7 @@ window.sheetEditor = (() => {
     $("sheetMerge").disabled=!!locked || (!t.end && (!t.geometry.merged.has(id) || !!t.geometry.merged.get(id)?.column));
     $("sheetSplit").disabled=!!locked || !t.geometry.merged.has(id) || !!t.geometry.merged.get(id)?.column;
     drawings.sync(t);
-    view.header(t);
-    grid.querySelectorAll(".picked,.inRange,.mxNum.sel").forEach(e=>e.classList.remove("picked","inRange","sel"));
-    grid.querySelector('[data-cell="'+id+'"]')?.classList.add("picked");
-    grid.querySelector('[data-row="'+r+'"]')?.classList.add("sel");
-    if (t.end || t.band) {
-      const a=rect;
-      if (t.band) {
-        const {axis,start,end}=t.band;
-        for (const el of grid.querySelectorAll("[data-"+axis+"]"))
-          el.classList.toggle("sel",+el.dataset[axis]>=Math.min(start,end) && +el.dataset[axis]<=Math.max(start,end));
-      }
-      for (const el of grid.querySelectorAll(".mxCell")) {
-        const [y,x]=el.dataset.cell.split(":").map(Number);
-        if ((a.r<0 ? y<used.height && row(t,y).grid===a.grid : a.r<=y && y<=a.end) &&
-            (a.c<0 ? x<used.widths.get(row(t,y).grid) : a.c<=x && x<=a.right)) el.classList.add("inRange");
-      }
-    }
+    view.highlight(t,rect,used);
     $("position").textContent=tr("{value} · {viewHeight} стр.", { value: (address(r,c)) + "", viewHeight: used.height + "" });
   }
   function select(t,r,c,extend=false,jump="none",band=null,areaIndex=null) {
@@ -273,7 +257,6 @@ window.sheetEditor = (() => {
     if (base) ({r,c}=base);
     if (extend) t.end={r,c};
     else {t.selection={r,c};t.end=null;}
-    sync(t);
     if (jump !== "none") {
       const {tops,sizes,gutter}=t.geometry, heading=tops[0], xs=sizes.get(row(t,r).grid);
       if (t.scale==="whole" && tops[r+1]>grid.offsetHeight) scale(t);
@@ -287,7 +270,8 @@ window.sheetEditor = (() => {
       else if (right>viewport.scrollLeft+viewport.clientWidth)
         viewport.scrollLeft=Math.min(x-gutter*z,right-viewport.clientWidth);
     }
-    if (view.paint(t)) sync(t);
+    view.paint(t);
+    sync(t);
     viewport.focus({preventScroll:true});
   }
   function change(t,updates,session,keepSelection=false) {
@@ -326,7 +310,7 @@ window.sheetEditor = (() => {
     }
     remember(t);
     if (session) {
-      t.reflow=true;
+      t.reflow={...t.selection};
       // 输入时只替换当前单元格，保留输入法和光标，避免每个字符都重绘整个表格。
       const {r,c}=t.selection;
       const temp=document.createDocumentFragment();
@@ -349,6 +333,21 @@ window.sheetEditor = (() => {
     remember(t);
     render(t);
     mark(t);
+  }
+  function finishInput(t) {
+    const {r,c}=t.reflow, {tops,added}=t.geometry;
+    t.reflow=false;
+    if (!row(t,r).cells[c] && !added.get(r)?.includes(c)) {
+      if (!added.has(r)) added.set(r,[]);
+      added.get(r).push(c);
+    }
+    // Adjacent labels may spill into the edited cell. Other rows stay valid unless its height changed.
+    if (t.scale==="whole" || t.scale==="fit" || rowHeight(t,t.geometry,r)!==tops[r+1]-tops[r]) {
+      render(t);
+      return;
+    }
+    view.refreshRow(t,r);
+    sync(t);
   }
   function cellChange(patch,session) {
     const t=active;
@@ -503,7 +502,7 @@ window.sheetEditor = (() => {
   }
   const drawings=sheetDrawings.bind({grid,viewport,change,render,remember,valid,readOnly});
   window.bindSheetInteraction({viewport,grid,field,drawings,valid,readOnly,columns,key,select,extent,moveArea,
-    cellChange,history,render,remember,resize,clear,shift,widthPx,heightPx,structure,selection,model,change});
+    cellChange,history,render,finishInput,remember,resize,clear,shift,widthPx,heightPx,structure,selection,model,change});
   const pasteFromClipboard=window.bindSheetClipboard({viewport,valid,readOnly,selection,extent,checkSelection,
     row,key,model,display,change,clear,boundedRange,ensure:view.ensure});
   $("sheetGridLines").onclick=()=>{

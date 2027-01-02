@@ -96,6 +96,7 @@ def test(root):
             advance_file=root/advance/'Ext/Template.xml'
             before=advance_file.read_bytes()
             fits_width()
+            page.locator("#sheetViewport").evaluate("v=>v.scrollTop=v.scrollHeight")
             page.locator('[data-cell="74:25"]').click()
             page.keyboard.press('ArrowRight')
             page.keyboard.press('ArrowDown')
@@ -125,6 +126,8 @@ def test(root):
             assert 74 not in project(saved)['rows']
             page.reload()
             open_sheet(advance)
+            fits_width()
+            page.locator("#sheetViewport").evaluate("v=>v.scrollTop=v.scrollHeight")
             expect(page.locator('[data-cell="75:26"]')).to_have_text('Продолжение')
             expect(page.locator('[data-cell="77:28"]')).to_have_text('')
             check_label()

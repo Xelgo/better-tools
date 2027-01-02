@@ -104,6 +104,57 @@ class SheetGrid(Browser):
             expect(page.locator(".mxCell.picked")).to_have_text("Конец")
             expect(page.locator(".mxCell.picked")).to_be_in_viewport()
 
+    def test_scroll_keeps_visible_rows_and_selection(self):
+        raw = patch(self.file.read_bytes(), {
+            "0:0": dict(value="Высокая"), "merge:0:0": dict(h=75, w=1),
+            "28:2": dict(value="Строка"), "100:4": dict(value="Дальше"),
+            "area:new1": dict(name="Заголовок", r=-1, end=-1, c=2, right=4, grid=""),
+        }, editor=True)
+        self.file.write_bytes(raw)
+        with self.session() as page:
+            open_sheet(page)
+            select(page, 'col="2"')
+            initial = page.locator('[data-cell="28:2"]').element_handle()
+            heading = page.locator('[data-col="2"]').element_handle()
+            title = page.locator(".mxTitle").element_handle()
+            view = page.locator("#sheetViewport")
+
+            def scroll(y):
+                view.evaluate("async(v,y)=>{v.scrollTop=y;await new Promise(requestAnimationFrame);"
+                              "await new Promise(requestAnimationFrame)}", y)
+
+            scroll(340)
+            self.assertTrue(initial.evaluate("el=>el.isConnected && el.classList.contains('inRange')"))
+            scroll(950)
+            expect(page.locator('[data-cell="0:0"]')).to_have_count(1)
+            expect(page.locator('[data-cell="56:2"]')).to_have_class("mxCell inRange")
+            expect(page.locator('[data-cell="56:1"]')).to_have_count(0)
+            scroll(100000)
+            self.assertGreater(page.evaluate("active.sheet.viewHeight"), 110)
+            scroll(0)
+            self.assertTrue(heading.evaluate("el=>el.isConnected && el.classList.contains('sel')"))
+            self.assertTrue(title.evaluate("el=>el.isConnected"))
+            expect(page.locator('[data-cell="28:2"]')).to_have_text("Строка")
+            expect(page.locator('[data-cell="0:0"]')).to_have_count(1)
+            self.assertFalse(page.evaluate("active.dirty"))
+            self.assertEqual(self.file.read_bytes(), raw)
+
+    def test_inline_change_repaints_one_row_unless_height_changes(self):
+        with self.session() as page:
+            open_sheet(page)
+            neighbor = page.locator('[data-cell="2:1"]').element_handle()
+            select(page, 'cell="1:1"')
+            page.keyboard.press("F2")
+            page.fill(".mxInput", "Пример")
+            page.press(".mxInput", "Enter")
+            self.assertTrue(neighbor.evaluate("el=>el.isConnected"))
+            expect(page.locator('[data-cell="1:1"].picked')).to_have_text("Пример")
+            before = neighbor.bounding_box()["y"]
+            page.keyboard.press("F2")
+            page.fill(".mxInput", "Раз\nДва\nТри")
+            page.press(".mxInput", "Enter")
+            self.assertGreater(page.locator('[data-cell="2:1"]').bounding_box()["y"], before)
+
     def test_commands(self):
         with self.session() as page:
             open_sheet(page)

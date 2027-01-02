@@ -402,7 +402,7 @@ body.dark {
   min-height: 0;
 }
 #gitPair[hidden],
-#gitDiff:has(> #gitPair:not([hidden])) > :not(#gitPair) {
+#gitDiff:has(> #gitPair:not([hidden])) > :is(.gitRow, #gitHint, #gitPatch, #gitPreview, #gitObjects) {
   display: none;
 }
 #gitPairTitle {

@@ -92,7 +92,7 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
     }
     return [...items].map(([id,g])=>({...g,id}));
   }
-  function geometry(t) {
+  function geometry(t,minWidth=0) {
     const all=groups(t), collapsed={row:new Set(),col:new Set()};
     for (const g of all) if (t.collapsed?.has(g.id)) {
       for (let i=g.start;i<=g.end && i<t.sheet.limits[g.axis==="row"?"rows":"columns"];i++) collapsed[g.axis].add(i);
@@ -133,6 +133,13 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
           if (!hidden && !collapsed.col.has(c)) total+=Math.max(0,units)*widthPx;
           xs.push(gutter+Math.round(total));
         }
+        // New columns inherit the actual template width, often much narrower than 9 characters.
+        const extra=Number(s.formats[g.f]?.width || s.formats[s.default]?.width || 72)*widthPx;
+        while (extra>0 && gutter+total<minWidth && g.viewSize<s.limits.columns) {
+          g.viewSize++;
+          total+=extra;
+          xs.push(gutter+Math.round(total));
+        }
         sizes.set(rec.grid,xs);
         maxWidth=Math.max(maxWidth,xs.at(-1));
       }
@@ -144,39 +151,52 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
         for (let c=m.c;c<=Math.min(maxC,m.c+m.w);c++)
           if (r!==m.r || c!==m.c) covered.set(key(r,c),m);
     }
-    for (let r=0;r<s.viewHeight;r++) {
-      const rec=row(t,r), xs=sizes.get(rec.grid);
-      const height=Number(t.changes[rowKey(r)]?.height ?? s.formats[rec.f]?.height ??
-        s.formats[columns(t,r).f]?.height ?? s.formats[s.default]?.height ?? 0);
-      let h=height>0 ? Math.round(height*heightPx) : 17;
-      if (height<=0) {
-        const cells=Object.keys(rec.cells).map(Number);
-        if (added.has(r)) cells.push(...added.get(r));
-        for (const c of cells) {
-          const id=key(r,c), m=merged.get(id);
-          if (covered.has(id) || m?.h) continue;
-          const cell=model(t,r,c);
-          const em=Math.round(cell.size*cell.scale*4/3);
-          const lineHeight=Math.round(em*4/3);
-          h=Math.max(h,lineHeight);
-          if (!cell.value) continue;
-          let lines=display(cell).split("\n").length;
-          // Parameter names are placeholders, not the wrapped runtime value.
-          if (cell.wrap==="Wrap" && cell.type!=="Parameter") {
-            const px=xs[c+1+(m?.w||0)]-xs[c]-6-cell.indent*7;
-            if (px>10) {
-              canvas.font=fontStyle(cell);
-              lines=display(cell).split("\n").reduce((n,line)=>n+Math.max(1,Math.ceil(canvas.measureText(line).width/(px+2))),0);
-            }
-          }
-          h=Math.max(h,lines*lineHeight+2);
-        }
-      }
-      if (height<0) h=Math.min(h,Math.round(-height*heightPx));
-      const hidden=t.changes[rowKey(r)]?.hidden ?? (s.formats[rec.f]?.hidden==="true");
-      tops.push(tops[r]+(hidden || collapsed.row.has(r)?0:Math.max(3,h)));
+    const styledGrids=new Set();
+    for (const [id,g] of Object.entries(s.grids)) {
+      if ([s.default,g.f].some(i=>Object.keys(s.formats[i]||{}).some(k=>k==="backColor" || /border$/i.test(k))))
+        styledGrids.add(id);
     }
-    return {sizes,tops,maxWidth,merged,covered,overrides,rail,gutter,labels,groups:all,attributes};
+    const layout={sizes,tops,maxWidth,merged,covered,overrides,rail,gutter,labels,groups:all,attributes,styledGrids,
+      hiddenRows:collapsed.row,added};
+    appendRows(t,layout);
+    return layout;
+  }
+  function appendRows(t,layout) {
+    const {tops}=layout;
+    for (let r=tops.length-1;r<t.sheet.viewHeight;r++) tops.push(tops[r]+rowHeight(t,layout,r));
+  }
+  function rowHeight(t,{sizes,merged,covered,added,hiddenRows},r) {
+    const s=t.sheet;
+    const rec=row(t,r), xs=sizes.get(rec.grid);
+    const height=Number(t.changes[rowKey(r)]?.height ?? s.formats[rec.f]?.height ??
+      s.formats[columns(t,r).f]?.height ?? s.formats[s.default]?.height ?? 0);
+    let h=height>0 ? Math.round(height*heightPx) : 17;
+    if (height<=0) {
+      const cells=Object.keys(rec.cells).map(Number);
+      if (added.has(r)) cells.push(...added.get(r));
+      for (const c of cells) {
+        const id=key(r,c), m=merged.get(id);
+        if (covered.has(id) || m?.h) continue;
+        const cell=model(t,r,c);
+        const em=Math.round(cell.size*cell.scale*4/3);
+        const lineHeight=Math.round(em*4/3);
+        h=Math.max(h,lineHeight);
+        if (!cell.value) continue;
+        let lines=display(cell).split("\n").length;
+        // Parameter names are placeholders, not the wrapped runtime value.
+        if (cell.wrap==="Wrap" && cell.type!=="Parameter") {
+          const px=xs[c+1+(m?.w||0)]-xs[c]-6-cell.indent*7;
+          if (px>10) {
+            canvas.font=fontStyle(cell);
+            lines=display(cell).split("\n").reduce((n,line)=>n+Math.max(1,Math.ceil(canvas.measureText(line).width/(px+2))),0);
+          }
+        }
+        h=Math.max(h,lines*lineHeight+2);
+      }
+    }
+    if (height<0) h=Math.min(h,Math.round(-height*heightPx));
+    const hidden=t.changes[rowKey(r)]?.hidden ?? (s.formats[rec.f]?.hidden==="true");
+    return hidden || hiddenRows.has(r)?0:Math.max(3,h);
   }
   function element(parent,cls,text) {
     const el=document.createElement("div");
@@ -211,12 +231,17 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
     const {merged,tops,covered}=t.geometry;
     const id=key(r,c);
     if (covered.has(id)) return;
-    const span=merged.get(id), m=model(t,r,c), text=display(m);
+    const span=merged.get(id);
     const right=xs[Math.min(xs.length-1,c+1+(span?.w||0))];
     const bottom=tops[Math.min(t.sheet.viewHeight,r+1+(span?.h||0))];
     const el=box(element(parent,"mxCell"),xs[c],tops[r],right-xs[c],bottom-tops[r]);
     el.dataset.cell=id;
     el.setAttribute("role","gridcell");
+    // The spare part of a sheet usually has neither data nor a custom style.
+    const rec=t.sheet.rows[r];
+    if (!span && !rec?.cells[c] && !t.changes[id] && !rec?.f && !columns(t,r).cols[c] &&
+        !t.geometry.styledGrids.has(rec?.grid||"")) return;
+    const m=model(t,r,c), text=display(m);
     if (text) {
       el.classList.add("filled");
       el.classList.toggle("wrap",m.wrap==="Wrap" && m.type!=="Parameter");
@@ -305,5 +330,5 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
       element(boxEl,"mxHandle");
     }
   }
-  return {widthPx,heightPx,edges,format,model,display,width,geometry,element,box,color,paintCell,paintDrawings};
+  return {widthPx,heightPx,edges,format,model,display,width,geometry,appendRows,rowHeight,element,box,color,paintCell,paintDrawings};
 };
