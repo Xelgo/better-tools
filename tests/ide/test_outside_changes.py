@@ -634,6 +634,29 @@ class OutsideChanges(Browser):
             asked = page.evaluate("asked")
             self.assertLess(asked.index("loading"), asked.index(check))
 
+    def test_explicit_scan_waits_for_metadata(self):
+        with self.session() as page:
+            open_module(page, MANAGER)
+            page.evaluate("""() => {
+                window.requests = [];
+                bslContext.ensureStarted = async () => "ready";
+                bslContext.rpc = async ({action}) => {
+                    if (action === "projectFiles") {
+                        requests.push(action);
+                        if (requests.length === 1) return {state:"running", reason:"metadataReload"};
+                        return {paths:["first.bsl"]};
+                    }
+                    if (action === "checkFile") requests.push(action);
+                    return {items:[], paths:[]};
+                };
+                $("problems").hidden || $("toggleProblems").click();
+                $("toggleProblems").click();
+            }""")
+            page.wait_for_function("!$('checkProject').disabled")
+            page.evaluate("$('checkProject').click()")
+            page.wait_for_function("bslDiagnostics.scanProcess()?.state === 'done'")
+            self.assertEqual(page.evaluate("requests"), ["projectFiles", "projectFiles", "checkFile"])
+
 
 if __name__ == "__main__":
     unittest.main()

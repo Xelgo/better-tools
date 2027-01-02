@@ -269,6 +269,7 @@ class AnalyzerPipes(unittest.TestCase):
         server.process = SimpleNamespace(stdout=BytesIO(output), poll=lambda: 0)
         server.pending[1] = report = Future()
         server._read()
+        self.assertTrue(server.problems.metadata.began)
         self.assertTrue(server.problems.metadata.finished.is_set())
         self.assertEqual(report.exception(1).code, -32801)
 

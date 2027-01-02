@@ -12,7 +12,7 @@ from unittest.mock import patch
 from test_mcp_edit_source import configuration, remark
 from test_mcp_modules import COMMON, EMPTY, OUTER, PURPOSE, McpArea, app, bsl_service, descriptor, method, write
 from projects import prefix
-from bsl_problems import Report, Snapshot, pack
+from bsl_problems import Report, Snapshot, inventory, pack
 from bsl_documents import Documents
 
 TOOL = "get_project_problems"
@@ -422,6 +422,39 @@ class Problems(McpArea):
         self.assertEqual(settings.read_text().count("# reload"), 1)
         self.assertEqual(self.query()["state"], "checked")
 
+    def test_new_xml_and_draft_while_loading(self):
+        self.start()
+        self.settings()
+        self.server.assist(dict(action="diagnostic", path=EMPTY, text="// old", track=True))
+        self.diagnose.reset_mock()
+        sent = [Event(), Event()]
+        metadata = self.server.problems.metadata
+
+        def send(method, params):
+            if method == "workspace/didChangeWatchedFiles":
+                sent[metadata.serial - 1].set()
+
+        self.server._send.side_effect = send
+        write(self.root, "Catalogs/Товары.xml", descriptor("Catalog", "Товары"))
+        try:
+            self.assertEqual(self.query()["reason"], "metadataReload")
+            self.assertTrue(sent[0].wait(5))
+            self.signal("begin")
+            write(self.root, "Catalogs/Виды.xml", descriptor("Catalog", "Виды"))
+            self.server.problems.metadata_changed()
+            reply = self.server.assist(dict(action="diagnostic", path=EMPTY, text="// new", track=True))
+            self.assertEqual(reply["reason"], "metadataReload")
+            self.signal("end")
+            self.assertTrue(sent[1].wait(5))
+            self.diagnose.assert_not_called()
+        finally:
+            self.signal("begin")
+            self.signal("end")
+            finish(self.server)
+        self.assertEqual(self.query()["draftModules"], 1)
+        self.assertEqual(self.server.versions[(self.root / EMPTY).as_uri()][1], "// new")
+        self.assertEqual([c.args[2] for c in self.diagnose.call_args_list if c.args[1] == EMPTY], ["// new"])
+
     def test_caller_from_panel_inside_notification_window_is_rechecked(self):
         write(self.root, EMPTY, "Общий.Показать();")
         self.start()
@@ -500,8 +533,10 @@ class Problems(McpArea):
         self.assertEqual(self.query()["total"], 6)
 
     def test_retry_initial_inventory_and_ignore_dump_info(self):
-        with patch("bsl_problems.inventory", side_effect=FileNotFoundError):
+        baseline = inventory(self.server, set())
+        with patch("bsl_problems.inventory", side_effect=[FileNotFoundError, baseline]):
             self.server.problems.prime()
+        self.assertIs(self.server.problems.inventory, baseline)
         self.start()
         write(self.root, "ConfigDumpInfo.xml", "<test/>")
         self.assertEqual(self.query()["state"], "checked")

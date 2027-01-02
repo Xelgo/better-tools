@@ -457,10 +457,8 @@ window.bslDiagnostics = (() => {
       progress.textContent = tr("Поиск модулей · {label}", { label: (root.label) + "" });
       const state = await bslContext.ensureStarted(path);
       if (job.stop) break;
-      const { paths, scanId, reason } =
-        state === "ready" ? await bslContext.rpc({ action: "projectFiles", path }) : {};
+      const { paths, scanId } = state === "ready" ? await scanFiles(root, job) : {};
       if (job.stop) break;
-      if (reason === "metadataReload") reload(root);
       if (!paths) {
         job.failed++;
         continue;
@@ -530,17 +528,33 @@ window.bslDiagnostics = (() => {
       if (projects.forPath(path)?.workspaceId === id && !(keepLive && live.has(path))) replace(path);
     if (keepLive) refresh();
   }
+  async function scanFiles(root, job) {
+    const files = () => bslContext.rpc({ action: "projectFiles", path: root.cfg.path });
+    let reply = await files();
+    while (!job.stop && (reply.reason === "metadataReload" || reply.state === "starting")) {
+      markReload(root);
+      progress.textContent = indexing();
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (!job.stop) reply = await files();
+    }
+    if (job.stop && reloading.has(root.workspaceId)) reload(root);
+    else if (!rebuilds.has(root.workspaceId)) reloading.delete(root.workspaceId);
+    return reply;
+  }
+  function markReload(root) {
+    const id = root.workspaceId;
+    if (reloading.has(id)) return;
+    tracking.add(id);
+    reloading.add(id);
+    for (const [path, entry] of live) if (projects.forPath(path) === root) entry.request = null;
+    for (const path of diskRequests.keys()) if (projects.forPath(path) === root) diskRequests.delete(path);
+    for (const path of reports.keys()) if (projects.forPath(path) === root) replace(path);
+    refresh();
+  }
   function reload(root) {
     if (!root?.cfg) return;
     const id = root.workspaceId;
-    tracking.add(id);
-    if (!reloading.has(id)) {
-      reloading.add(id);
-      for (const [path, entry] of live) if (projects.forPath(path) === root) entry.request = null;
-      for (const path of diskRequests.keys()) if (projects.forPath(path) === root) diskRequests.delete(path);
-      for (const path of reports.keys()) if (projects.forPath(path) === root) replace(path);
-      refresh();
-    }
+    markReload(root);
     clearTimeout(rebuilds.get(id));
     rebuilds.set(id, setTimeout(rebuild, 500, id, generation));
   }
@@ -566,8 +580,9 @@ window.bslDiagnostics = (() => {
   function filesChanged(paths, reset) {
     const metadata = new Set();
     for (const path of paths) {
-      if (/\.xml$/i.test(path) && !/(^|\/)ConfigDumpInfo\.xml$/i.test(path))
-        metadata.add(projects.forPath(path)?.workspaceId);
+      const root = projects.forPath(path);
+      if (root && /\.xml$/i.test(path) && !/^ConfigDumpInfo\.xml$/i.test(path.slice(root.project.prefix.length)))
+        metadata.add(root.workspaceId);
     }
     if (metadata.size) for (const root of projects.nodes) {
       if (tracking.has(root.workspaceId) && (metadata.has(root.workspaceId) || metadata.has(root.project.owner) ||

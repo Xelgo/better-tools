@@ -449,8 +449,9 @@ class Documents:
         action = body['action']
         if background or action == 'status':
             return self._assist(body, background)
-        checks = action in ("projectFiles", "diagnostic", "checkFile") and not self.skip_checks
-        if checks and self.state == "ready" and self.problems.prepare(body):
+        checks = action in ("projectFiles", "diagnostic", "checkFile") and self.diagnostics and not self.skip_checks
+        pending = checks and self.state == "ready" and self.problems.prepare(body)
+        if pending and (action != "diagnostic" or body.get("preview")):
             return reloading()
         epoch = self.problems.metadata.serial
         with self.problems.priority():
@@ -543,6 +544,10 @@ class Documents:
                     # In push mode an unchanged buffer otherwise reuses the previous report,
                     # even when the called module has a different public interface.
                     self._sync(uri, text, force=not self.pull and body.get('force') is True)
+                if not preview and self.problems.metadata.dirty:
+                    # Keep edits made while the analyzer indexes XML, but discard its interim report.
+                    self.problems.restore.add(body["path"])
+                    return reloading()
                 result = self._diagnose(uri, body['path'], text)
                 if not preview and body.get('track'):
                     result['paths'] = self.callers.draft(body['path'], text, body.get('initial'))

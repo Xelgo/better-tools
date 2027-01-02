@@ -281,7 +281,11 @@ class ProjectProblems:
     def prime(self):
         # Capture inputs before the analyzer loads the project, even if only the panel is open.
         try:
-            initial = inventory(self.server, self.nested)
+            try:
+                initial = inventory(self.server, self.nested)
+            except OSError:
+                # A file may disappear between scandir and stat during a checkout.
+                initial = inventory(self.server, self.nested)
         except (OSError, ValueError):
             return
         with self.lock:
@@ -499,6 +503,7 @@ class ProjectProblems:
                 self.server._sync(uri, text, force=True)
             result = self.server._diagnose(uri, rel, text, self.active)
             self.publish(ticket, result, text=text)
+            self.restore.discard(rel)
             return result
         if uri in self.server.versions:
             return dict(open=True)
@@ -641,7 +646,8 @@ class ProjectProblems:
         finally:
             with self.lock:
                 self.worker = None
-                if self.metadata.dirty and not self.failure and not self.server.closed and self.server.state == "ready":
+                if (self.metadata.dirty and not self.failure and not self.server.closed
+                        and self.server.state == "ready" and self.server.diagnostics):
                     self.launch(None, nested, self.scanning)
 
     def launch(self, current, nested, scanning):

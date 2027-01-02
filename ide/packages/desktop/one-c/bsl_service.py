@@ -896,6 +896,7 @@ class LanguageServer(Documents):
                 self._fail(reason or (tr.shared("BSL Analyzer завершился с кодом {code}.", {'code': format(code)}) if code is not None
                                       else tr.shared("BSL Analyzer закрыл канал связи.")))
             self.loaded.set()
+            self.problems.metadata.finished.set()
             for future in list(self.pending.values()) + list(self.reports.values()):
                 if not future.done():
                     future.set_exception(RuntimeError('BSL Analyzer closed'))
