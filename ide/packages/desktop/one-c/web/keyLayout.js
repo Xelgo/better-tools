@@ -179,6 +179,19 @@ window.keyLayout = (() => {
   const ignored = event => event.isComposing || event.keyCode === 229 || event.getModifierState("AltGraph");
   const shortcut = (event, mac) => mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 
+  // A dialog can stop the key without handling it. Otherwise let the page take it first.
+  function afterHandlers(event, win, dialog, run) {
+    const scope = dialog || win;
+    const fallback = next => {
+      if (next !== event || event.defaultPrevented) return;
+      if (!dialog || event.cancelBubble) return run();
+      // Format help lets the key bubble to the builder, which stops it.
+      afterHandlers(event, win, dialog.parentElement?.closest("dialog[open]"), run);
+    };
+    scope.addEventListener("keydown", fallback, { once: true });
+    setTimeout(() => scope.removeEventListener("keydown", fallback));
+  }
+
   // WebKit can consume Escape even in an empty search field, so the dialog gets no cancel.
   function searchEscape(event, win, state) {
     const field = event.target;
@@ -188,11 +201,8 @@ window.keyLayout = (() => {
     if (!field.matches?.("input[type=search]")) return;
     const dialog = field.closest("dialog");
     if (!dialog?.open) return;
-    // The query builder stops propagation at its own dialog. Elsewhere let document
-    // handlers (including the merge preview) take the key before the window does.
-    const scope = dialog.matches("#queryDialog, #querySub") ? dialog : win;
-    const fallback = next => {
-      if (next !== event || event.defaultPrevented || !dialog.open || field !== win.document.activeElement) return;
+    afterHandlers(event, win, dialog, () => {
+      if (!dialog.open || field !== win.document.activeElement) return;
       event.preventDefault();
       if (event.repeat || ignored(event)) return;
       if (field.value) {
@@ -202,9 +212,7 @@ window.keyLayout = (() => {
         state.searchEscape = true;
         if (dialog.dispatchEvent(new win.Event("cancel", { cancelable: true })) && dialog.open) dialog.close();
       }
-    };
-    scope.addEventListener("keydown", fallback, { once: true });
-    setTimeout(() => scope.removeEventListener("keydown", fallback));
+    });
   }
 
   /** Frame events never bubble to the window that owns the menu. */
@@ -244,22 +252,15 @@ window.keyLayout = (() => {
       if (!shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
-      // These dialogs stop every key before it reaches the window. Run field history after
-      // the nearest dialog's own handler, which can still cancel the key.
-      const dialog = event.target.closest?.("#queryDialog, #querySub, #formatDialog");
-      const scope = dialog && command(event, mac) ? dialog : win;
-      // Let the page take the key first. A stopped event must not leave a fallback for the next key.
-      const fallback = next => {
-        if (next !== event || event.defaultPrevented) return;
+      const dialog = event.target.closest?.("dialog[open]");
+      afterHandlers(event, win, dialog, () => {
         if (mac && fieldBoundary(event)) return;
         if (emptyCopy(event)) return;
         if (!mac && !panel && linuxEditorClipboard(event)) return;
         // In the main window the keys reach the menu by themselves.
         if (mac && panel && menuKey(event, panel)) return;
         undo(event, mac);
-      };
-      scope.addEventListener("keydown", fallback, { once: true });
-      setTimeout(() => scope.removeEventListener("keydown", fallback));
+      });
     }, true);
   }
 
