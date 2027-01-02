@@ -1,5 +1,4 @@
-"""The debugger for an agent (MCP). It joins the session that the user has started in the window:
-it neither starts 1C nor sets values, and a call in an expression needs the consent of the user."""
+"""Inspect and control the window's session. Launch ownership is handled by debug_launch."""
 
 import json
 import re
@@ -8,11 +7,10 @@ from uuid import uuid4
 
 import breakpoints
 from debug_modules import PROPERTIES
-from language import render
+from language import render, tr
 from projects import prefix
 
-START = ('Отладка не запущена, агент её не начинает. Попросите пользователя нажать F5 в окне Better Tools '
-         '("Запустить отладку") и повторите debug_read с waitSeconds.')
+START = tr.mark("Отладка не запущена. Вызовите debug_start или попросите пользователя нажать F5 и повторите debug_read с waitSeconds.")
 RUNNING = ("Программа выполняется. Ждите остановки через debug_read с waitSeconds "
            "или попросите пользователя выполнить нужное действие в 1С.")
 GONE = "Этой остановки уже нет, программа пошла дальше. Получите новую через debug_read."
@@ -68,13 +66,25 @@ def following(offset, shown, total):
     return end if shown and end < total else None
 
 
-def request(workspace, body):
+def request(workspace, body, launch=None):
     action = body["action"]
     if action == "breakpoints":
         return points(workspace, body)
     deadline = monotonic() + min(max(body.get("waitSeconds", 0), 0), MAX_WAIT)
     overview = action == "read" and "stopId" not in body
-    session = current(workspace, deadline if overview else 0)
+    if (overview and launch and not launch.ready.is_set() and launch.owner == body.get("owner")
+            and launch.project == body["project"]):
+        body = {"operationId": launch.id, **body}
+    if action == "read" and "operationId" in body:
+        if not launch:
+            raise ValueError(tr("Запуск отладки изменился. Проверьте сеанс через debug_read."))
+        launch.check_owner(body)
+        launch.ready.wait(max(0, deadline - monotonic()) if overview else 0)
+        if not launch.session or launch.done.is_set():
+            return launch.result
+        session = launch.session
+    else:
+        session = current(workspace, deadline if overview else 0)
     if not session:
         if overview:
             return dict(connected=False, next=START)
@@ -86,7 +96,13 @@ def request(workspace, body):
     if not overview:
         return inspect(workspace, session, body)
     session.wait_stop(set(), deadline - monotonic())
-    return state(workspace, session, targets=True)
+    result = state(workspace, session, targets=True)
+    if launch and launch.session is session and launch.owner == body.get("owner"):
+        if not result["connected"]:
+            return launch.stop()
+        result.update(operationId=launch.id, state="stopped" if result["stops"] else "running",
+                      message=launch.result["message"], applicationId=launch.app["id"])
+    return result
 
 
 def current(workspace, deadline=0):
@@ -155,7 +171,7 @@ def state(workspace, session, known=(), targets=False):
         result["error"] = cut(render(error), BRIEF)
     if breakpoints.overridden(workspace):
         result["breakpointsChanged"] = CHANGED
-    if all(row["stopId"] in known for row in stops):
+    if not error and all(row["stopId"] in known for row in stops):
         result["next"] = RUNNING
     return result
 
@@ -170,6 +186,8 @@ def stopped(session, stop_id):
 
 def control(workspace, session, body, deadline):
     if body["do"] == "disconnect":
+        if session.mcp_owned:
+            raise ValueError(tr("Для остановки своего сеанса вызовите debug_stop с operationId из debug_start."))
         if body.get("confirm") is not True:
             raise ValueError("Отладку начал пользователь. Отключайте её с confirm=true и только по его просьбе.")
         session.command(dict(op="disconnect", session=session.http.uid))

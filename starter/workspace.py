@@ -174,7 +174,7 @@ def main():
     try:
         options = settings(root, getattr(args, "port", None), getattr(args, "enabled", None),
                            hash_threads=getattr(args, "hash_threads", None),
-                           designer_password_in_args=in_args)
+                           designer_password_in_args=in_args, create=create)
     except (ValueError, OSError, sqlite3.Error):
         if create:
             root.rmdir()

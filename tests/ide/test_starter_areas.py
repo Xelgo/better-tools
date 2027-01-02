@@ -202,7 +202,7 @@ class StarterAreas(contract.Native):
                 root = self.parent / name
                 state = self.call(writer, "create", self.root / f"link{number}" / name)
                 self.assertEqual(state, dict(workspacePath=str(root), port=state["port"], enabled=True, hashThreads=16,
-                                             designerPasswordInArgs=False))
+                                             designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False)))
                 self.assertTrue(root.is_dir())
                 with socket.create_server(("127.0.0.1", 0)) as other:
                     port = other.getsockname()[1]
@@ -301,12 +301,12 @@ class StarterAreas(contract.Native):
             schemas.append([self.query("SELECT name, sql FROM sqlite_master ORDER BY name"),
                             self.query("PRAGMA journal_mode"), self.query("PRAGMA user_version")])
             # The first versions had only this table.
-            for table in ("hash_settings", "persistent_connections", "designer_password_args"):
+            for table in ("hash_settings", "persistent_connections", "designer_password_args", "mcp_permissions"):
                 self.query(f"DROP TABLE {table}")
             self.query("UPDATE settings SET port = 18741, enabled = 0")
             self.assertEqual(self.call(side, "settings", self.area),
                              dict(workspacePath=str(self.area), port=18741, enabled=False, hashThreads=16,
-                                  designerPasswordInArgs=False))
+                                  designerPasswordInArgs=False, mcpPermissions=dict(debugStart=False)))
             self.query("DROP TABLE settings")
             self.query("UPDATE hash_settings SET threads = 5")
             self.query("INSERT INTO persistent_connections VALUES (?)", key)

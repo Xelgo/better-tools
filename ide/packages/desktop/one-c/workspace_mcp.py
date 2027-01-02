@@ -80,6 +80,13 @@ class ModuleWindows:
             for window in self.windows.copy():
                 self._send(window, path=path, revision=revision)
 
+    def debug(self, **request):
+        # Only one window may submit the F5 commands for a given launch.
+        with self.lock:
+            window = next(iter(self.windows), None)
+            if window and self._send(window, topic="event: debug\n", **request):
+                return window
+
     def states(self, path, digest):
         replies = {}
         with self.lock:
@@ -195,6 +202,7 @@ def settings_db(home):
                    "threads INTEGER NOT NULL CHECK(threads BETWEEN 1 AND 32))")
         db.execute("CREATE TABLE IF NOT EXISTS persistent_connections (workspace TEXT PRIMARY KEY)")
         db.execute("CREATE TABLE IF NOT EXISTS designer_password_args (workspace TEXT PRIMARY KEY)")
+        db.execute("CREATE TABLE IF NOT EXISTS mcp_permissions (workspace TEXT, action TEXT, PRIMARY KEY(workspace, action))")
         yield db
 
 
@@ -232,11 +240,17 @@ def keep_main_connection(home, root):
         return bool(db.execute("SELECT 1 FROM persistent_connections WHERE workspace = ?", (root_key(root),)).fetchone())
 
 
-def settings(root, port=None, enabled=None, *, hash_threads=None, designer_password_in_args=None, forget=False):
+def allowed(db, key, action):
+    return db.execute("SELECT 1 FROM mcp_permissions WHERE workspace = ? AND action = ?", (key, action)).fetchone() is not None
+
+
+def settings(root, port=None, enabled=None, *, hash_threads=None, designer_password_in_args=None, forget=False, create=False):
     key = root_key(root)
     with settings_db(profile()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS settings (workspace TEXT PRIMARY KEY, "
                    "port INTEGER UNIQUE NOT NULL, enabled INTEGER NOT NULL)")
+        if forget or create:
+            db.execute("DELETE FROM mcp_permissions WHERE workspace = ?", (key,))
         if forget:
             db.execute("DELETE FROM settings WHERE workspace = ?", (key,))
             db.execute("DELETE FROM hash_settings WHERE workspace = ?", (key,))
@@ -262,4 +276,6 @@ def settings(root, port=None, enabled=None, *, hash_threads=None, designer_passw
                 in_args = designer_password_in_args
                 db.execute("INSERT INTO designer_password_args VALUES (?)" if in_args else
                            "DELETE FROM designer_password_args WHERE workspace = ?", (key,))
-    return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads, designerPasswordInArgs=in_args)
+        permissions = dict(debugStart=allowed(db, key, "debugStart"))
+    return dict(workspacePath=str(root), port=port, enabled=enabled, hashThreads=threads, designerPasswordInArgs=in_args,
+                mcpPermissions=permissions)

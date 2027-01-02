@@ -3,15 +3,28 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
   let pending;
 
   function valid(request) {
-    const selected = request.externalProject ? selectedExternal() === request.externalProject : currentApp()?.id === request.app.id;
+    // An agent names the application explicitly. The reader checks its binding and revision.
+    const selected = request.operationId || (request.externalProject
+      ? selectedExternal() === request.externalProject : currentApp()?.id === request.app.id);
     return revision() === request.revision && selected &&
       !debugTools.connected();
+  }
+
+  function failed(request, error) {
+    if (!request.operationId) return alertError(error);
+    return post({ op: "launch", operationId: request.operationId, error: error.message }, "debug").catch(() => {});
   }
 
   async function submit(request, command) {
     if (!valid(request)) throw Error(tr("Приложение или сеанс изменились. Повторите запуск отладки."));
     if (pending || busy(request.app)) throw Error(tr("Дождитесь завершения текущей операции."));
-    const { app, profile } = request;
+    const { app, profile, operationId } = request;
+    if (operationId && command === "debug") {
+      const seen = debugTools.pointsSeen();
+      const news = await post({ op: "launch", operationId, command: "points", seen }, "debug");
+      await debugTools.syncPoints(news);
+      if (pending || !valid(request)) throw Error(tr("Приложение или сеанс изменились. Повторите запуск отладки."));
+    }
     let params = {};
     if (command === "debug") params = debugTools.quickOptions(profile);
     else if (command === "update") params = { syncMode: "auto", confirm: app.id };
@@ -21,7 +34,9 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
     }
     pending = { request, command };
     try {
-      const result = await post({ op: "run", id: app.id, command, ...params });
+      const result = operationId
+        ? await post({ op: "launch", operationId, command, ...params }, "debug")
+        : await post({ op: "run", id: app.id, command, ...params });
       if (command === "debug") {
         progress(result);
         await debugTools.started(params.debugSettings);
@@ -41,6 +56,7 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
   const unsaved = (app) => unsavedTabs(app.updates).length > 0;
 
   function offer(request, reason) {
+    if (request.operationId) return failed(request, Error(reason));
     const ids = request.app.updates, list = unsavedTabs(ids);
     modal(tr("Запуск отладки"), note(request.app.base.name + " · " + reason) +
       note(tr("Обновить базу перед запуском отладки?")) + unsavedList(list, ids) +
@@ -105,33 +121,42 @@ window.createDebugLaunch = ({ post, progress, currentApp, selectedExternal, revi
     const job = chains.find(item => item.chainId === chain);
     if (job && ["running", "question", "review"].includes(job.state)) return;
     pending = undefined;
-    if (!job || job.applicationId !== request.app.id || job.state !== "done" || !valid(request)) return;
+    if (!job || job.applicationId !== request.app.id || job.state !== "done" || !valid(request)) {
+      if (request.operationId) failed(request, Error(job?.message || tr("Приложение или сеанс изменились. Повторите запуск отладки.")));
+      return;
+    }
     if (command === "update" && !job.synchronized) return;
     if (command === "debugCheck" && typeof job.debugReason !== "string") return;
     if (document.querySelector("dialog[open]")) {
+      if (request.operationId) return failed(request, Error(tr("Закройте диалог и повторите запуск отладки.")));
       status(tr("Закройте диалог и повторите запуск отладки."), true);
       return;
     }
     if (job.debugReason || unsaved(request.app)) {
       offer(request, job.debugReason || tr("В проекте есть несохранённые изменения."));
     } else {
-      submit(request, "debug").catch(alertError);
+      submit(request, "debug").catch(error => failed(request, error));
     }
   }
 
-  function start(app) {
-    if (pending || debugTools.connected()) return;
+  function start(app, operationId, expected = revision()) {
+    if (pending || debugTools.connected() || expected !== revision()) {
+      if (operationId) return failed({ operationId }, Error(tr("Приложение или сеанс изменились. Повторите запуск отладки.")));
+      return;
+    }
     const profile = ideSettings.profile();
-    const request = { app, revision: revision(), profile };
-    if (profile?.client === "attach") return submit(request, "debug").catch(alertError);
+    const request = { app, revision: expected, profile, operationId };
+    if (profile?.client === "attach") return submit(request, "debug").catch(error => failed(request, error));
     if (app.base.kind === "server" && !(app.base.useStandalone && app.base.keepConnection) && !profile?.url) {
+      if (operationId) return failed(request, Error(tr("Укажите сервер отладки в конфигурации запуска.")));
       ideSettings.open("debug");
       $("wsError").textContent = tr("Укажите сервер отладки в конфигурации запуска.");
       return;
     }
     if (unsaved(app)) return offer(request, tr("В проекте есть несохранённые изменения."));
-    submit(request, "debugCheck").catch(alertError);
+    submit(request, "debugCheck").catch(error => failed(request, error));
   }
 
+  window.launchAgentDebug = ({ app, operationId, revision }) => start(app, operationId, revision);
   return { start, external, observe };
 };

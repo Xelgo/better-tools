@@ -26,6 +26,7 @@ pub struct Options {
     enabled: Option<bool>,
     threads: Option<i64>,
     pub designer_password_in_args: Option<bool>,
+    pub debug_start: Option<bool>,
 }
 impl Options {
     /// The arguments of workspace.py.
@@ -242,6 +243,7 @@ fn change<T>(home: &Path, work: impl FnOnce(&Transaction) -> Result<T>) -> Resul
             "hash_settings (workspace TEXT PRIMARY KEY, threads INTEGER NOT NULL CHECK(threads BETWEEN 1 AND 32))",
             "persistent_connections (workspace TEXT PRIMARY KEY)",
             "designer_password_args (workspace TEXT PRIMARY KEY)",
+            "mcp_permissions (workspace TEXT, action TEXT, PRIMARY KEY(workspace, action))",
             "settings (workspace TEXT PRIMARY KEY, port INTEGER UNIQUE NOT NULL, enabled INTEGER NOT NULL)",
         ] {
             db.execute(&format!("CREATE TABLE IF NOT EXISTS {table}"), [])?;
@@ -270,7 +272,13 @@ pub fn check(home: &Path) -> Result<()> {
 
 pub fn forget(home: &Path, key: &str) -> Result<Value> {
     change(home, |db| {
-        for table in ["settings", "hash_settings", "persistent_connections", "designer_password_args"] {
+        for table in [
+            "settings",
+            "hash_settings",
+            "persistent_connections",
+            "designer_password_args",
+            "mcp_permissions",
+        ] {
             db.execute(&format!("DELETE FROM {table} WHERE workspace = ?"), [key])?;
         }
         Ok(json!({}))
@@ -358,9 +366,22 @@ fn save(home: &Path, root: &Path, options: &Options) -> Result<Value> {
             };
             db.execute(sql, [&key])?;
         }
+        if let Some(allowed) = options.debug_start {
+            let sql = if allowed {
+                "INSERT OR IGNORE INTO mcp_permissions VALUES (?, 'debugStart')"
+            } else {
+                "DELETE FROM mcp_permissions WHERE workspace = ? AND action = 'debugStart'"
+            };
+            db.execute(sql, [&key])?;
+        }
+        let debug: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mcp_permissions WHERE workspace = ? AND action = 'debugStart')",
+            [&key],
+            |row| row.get(0),
+        )?;
         Ok(
             json!({"workspacePath":root.to_string_lossy(),"port":port,"enabled":enabled,
-            "hashThreads":threads,"designerPasswordInArgs":requested}),
+            "hashThreads":threads,"designerPasswordInArgs":requested,"mcpPermissions":{"debugStart":debug}}),
         )
     })
 }
@@ -458,6 +479,7 @@ pub fn create(home: &Path, root: &Path, options: &Options) -> Result<Value> {
     // A previous workspace at this path may have allowed plaintext passwords.
     let options = Options {
         designer_password_in_args: Some(options.designer_password_in_args.unwrap_or(false)),
+        debug_start: Some(options.debug_start.unwrap_or(false)),
         ..*options
     };
     save(home, &root, &options).inspect_err(|_| {

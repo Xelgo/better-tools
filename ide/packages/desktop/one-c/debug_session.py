@@ -62,6 +62,7 @@ class DebugSession:
         self.modules = Modules(app["owner"], projects)
         self.rebuilt = SimpleQueue()
         self.client = None
+        self.mcp_owned = False
         self.base = app["base"].copy()
         self.application = self.base["name"]
         self.agent = agent
@@ -158,6 +159,7 @@ class DebugSession:
             except ValueError as exc:
                 # Do not lose other events in this reply. Retry after the next successful ping.
                 self.listener_error = error_text(exc)
+                self.calculated.notify_all()
 
     def run_to_cursor(self, uid, body):
         line, path = body.get("line"), body.get("path")
@@ -247,6 +249,7 @@ class DebugSession:
                 with self.lock:
                     self.monitor_error = error_text(exc)
                     self.cancel_cursor(interrupted=True)
+                    self.calculated.notify_all()
 
     def listen(self):
         while not self.done.is_set():
@@ -273,6 +276,7 @@ class DebugSession:
                     with self.lock:
                         self.listener_error = error_text(exc)
                         self.cancel_cursor(interrupted=True)
+                        self.calculated.notify_all()
                     self.done.wait(1)
 
     def event(self, event):
@@ -352,6 +356,7 @@ class DebugSession:
                 self.stops[uid]["error"] = message
             else:
                 self.error = message
+                self.calculated.notify_all()
 
     def measure(self, enable):
         if enable == self.recording:
@@ -453,7 +458,8 @@ class DebugSession:
         """Wait for a stop with another ID or for the end of the session. The lock is free meanwhile."""
         with self.lock:
             self.calculated.wait_for(
-                lambda: self.done.is_set() or any(stop["id"] not in known for stop in self.stops.values()),
+                lambda: self.done.is_set() or self.listener_error or self.monitor_error or self.error
+                or any(stop["id"] not in known for stop in self.stops.values()),
                 timeout=max(0, seconds),
             )
 
@@ -564,6 +570,8 @@ class DebugSession:
                 "canTerminate": self.can_terminate(),
                 "version": self.version,
             }
+            if self.mcp_owned:
+                result["mcpOwned"] = True
             if self.cursor and not body.get("agent"):
                 result["cursor"] = dict(path=self.cursor["path"], line=self.cursor["line"])
             if self.error_view and not body.get("agent"):
@@ -645,6 +653,8 @@ class DebugSession:
         with self.lock:
             if self.done.is_set():
                 return
+            if self.mcp_owned and self.can_terminate():
+                self.terminate_client()
             self.done.set()
             if self.recording:
                 self.finish_measure()
