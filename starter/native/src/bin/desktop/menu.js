@@ -109,8 +109,8 @@ function createApplicationMenu(notify, version) {
     const focus = doc.activeElement || target;
     if (focus.closest(".monaco-editor")) return false;
     if (target.id === "sheetViewport" && op !== "paste") {
-      // The grid owns Copy without selected text. Cut has no action on cells.
-      if (op === "copy") doc.execCommand(op);
+      // The grid writes a range even without a native text selection.
+      doc.execCommand(op);
       return true;
     }
     const field = focus.closest("input,textarea,select,[contenteditable]");

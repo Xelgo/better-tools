@@ -86,14 +86,16 @@ def grid_cells(height, rows, widths):
 def drawing_layer(root, language):
     """Project only static drawings. No external picture references are fetched."""
     drawings = []
-    for node in root.findall('drawing'):
+    for index, node in enumerate(root.findall('drawing')):
         kind = node.findtext('drawingType', '')
-        if kind not in ('Text', 'Rectangle', 'Picture') and not node.findtext('pictureIndex'):
+        if kind not in ('Text', 'Rectangle', 'Picture', 'Ellipse', 'Line'):
             continue
         coords = {k: integer(node, k) for k in (
             'beginRow', 'beginColumn', 'endRow', 'endColumn', 'beginRowOffset', 'beginColumnOffset',
             'endRowOffset', 'endColumnOffset', 'pictureIndex', 'formatIndex', 'zOrder')}
-        drawings.append(dict(coords, kind=kind, size=node.findtext('pictureSize', ''),
+        drawings.append(dict(coords, index=str(index), kind=kind, locked=node.find('pictureParameter') is not None,
+                             named=any(item.findtext('drawingID')==node.findtext('id','-1') for item in root.findall('namedItem')),
+                             size=node.findtext('pictureSize', ''),
                              text=sheet_text(node, 'text', language)))
     pictures = {}
     if drawings:
@@ -151,10 +153,17 @@ def project(raw, *, min_rows=0):
                 if 0 < idx < len(formats):
                     kind = formats[idx].get('fillType',kind)
             value = cell.findtext('parameter','') if kind=='Parameter' else sheet_text(cell, 'tl', language)
+            formatted = cell.find('tfl') is not None
+            if formatted and kind != 'Parameter':
+                value = sheet_text(cell, 'tfl', language)
             special = cell.find('v') is not None or cell.find('pictureParameter') is not None
             if special and not value:
                 value = cell.findtext('v') or cell.findtext('pictureParameter','')
             cells[col] = dict(f=f, type=kind, value=value or '', detail=cell.findtext('detailParameter',''), special=special)
+            if formatted:
+                cells[col]['formatted'] = True
+            if cell.find('note') is not None:
+                cells[col]['note'] = sheet_text(cell.find('note'), 'text', language)
         grid['size'] = max(grid['size'],col+1)
         start=integer(item,'index')
         end=integer(item,'indexTo',start)
@@ -199,7 +208,16 @@ def project(raw, *, min_rows=0):
               and all(rec['grid'] in grids for rec in rows.values()))
     drawings, pictures = drawing_layer(root, language)
     unmerges = [{k: integer(node, k) for k in ('r', 'c', 'w')} for node in root.findall('verticalUnmerge')]
-    return dict(drawingItems=drawings, pictures=pictures, unmerges=unmerges,
+    groups = []
+    for axis, tag in [('row','vg'), ('col','hg')]:
+        for node in root.findall(tag):
+            start = integer(node,'b',-1)
+            if start >= 0:
+                groups.append(dict(axis=axis, start=start, end=integer(node,'e',start)))
+    import sheet_print
+    return dict(printOptions=sheet_print.read(root, language), groups=groups,
+                limits=dict(rows=MAX_ROWS, columns=MAX_COLUMNS, cells=MAX_CELLS),
+                drawingItems=drawings, pictures=pictures, unmerges=unmerges,
                 rows=rows,grids=grids,formats=formats,fonts=fonts,lines=lines,default=default,writable=writable,
                 lineKinds=LINES,otherNames=other_names,language=language,
                 height=height,viewHeight=view_height,merges=merges,areas=areas,drawings=len(root.findall('drawing')))
@@ -322,8 +340,9 @@ class SheetWriter:
 
     def add(self, node, anchor=None):
         if anchor is None:
-            sequence=('languageSettings columns rowsItem drawing templateMode defaultFormatIndex height vgRows '
-                      'merge verticalUnmerge namedItem printSettings line font format picture').split()
+            sequence=('languageSettings columns rowsItem drawing leftHeader centerHeader rightHeader leftFooter centerFooter rightFooter '
+                      'templateMode defaultFormatIndex height vgLevels vgRows vg hg verticalPageBreak horizontalPageBreak merge verticalUnmerge namedItem '
+                      'printSettings printArea repeatRows repeatColumns line font format picture').split()
             later=sequence[sequence.index(node.localName)+1:]
             anchor=next((el for el in children(self.root) if el.localName in later),None)
         self.root.insertBefore(node,anchor)
@@ -387,12 +406,13 @@ class SheetWriter:
         """Copy-on-write for shared fonts and formats. Index zero means no explicit format."""
         props=updates.get('borders',{}).copy()
         for key, attr in [('align','horizontalAlignment'),('wrap','textPlacement'),('type','fillType'),
-                          ('height','height'),('width','width'),('numberFormat','format'),('vertical','verticalAlignment'),
+                          ('height','height'),('width','width'),('hidden','hidden'),('stretch','autoWidthCalculation'),('weight','widthWeightFactor'),('numberFormat','format'),('vertical','verticalAlignment'),
                           ('textColor','textColor'),('backColor','backColor'),('borderColor','borderColor'), ('indent','indent')]:
             if key in updates:
                 props[attr]=updates[key]
         attrs={k:updates[k] for k in ('bold','italic','underline','strikeout','size','face') if k in updates}
-        if not props and not attrs:
+        reset = updates.get('resetFormat', False)
+        if not props and not attrs and not reset:
             return
         if attrs:
             fk=('font',font,tuple(sorted(attrs.items())))
@@ -410,14 +430,24 @@ class SheetWriter:
                 self.fonts.append(face)
                 self.add(face)
             props['font']=self.cache[fk]
-        key=('format',fmt,tuple(sorted(props.items())))
+        key=('format',fmt,reset,tuple(sorted(props.items())))
         if key not in self.cache:
             node=self.formats[fmt-1].cloneNode(True) if fmt else self.doc.createElement('format')
+            if reset:
+                for name in ('font','horizontalAlignment','verticalAlignment','textPlacement',
+                             'textColor','backColor','indent','format','textOrientation','pattern','patternColor'):
+                    remove(node, name)
+            if reset and 'borders' in updates:
+                remove(node, 'borderColor')
             if updates.get('borders'):
                 for tag_name in [*EDGES,'border']:
                     remove(node,tag_name)
             for k,v in props.items():
-                if k == 'height' and v == 0:
+                if k in ('hidden','autoWidthCalculation'):
+                    if type(v) is not bool:
+                        raise ValueError(tr('Недопустимое свойство ячейки'))
+                    v = str(v).lower()
+                if (k in ('height','width') and v == 0) or (k == 'fillType' and v is None):
                     remove(node, k)
                 elif v is not None:
                     before = FIELDS[FIELDS.index(k)+1:]
@@ -433,7 +463,7 @@ class SheetWriter:
                 self.add(node)
                 self.format_ids[signature]=len(self.formats)
             self.cache[key]=self.format_ids[signature]
-        put(parent,tag,self.cache[key],('c','tl','v','parameter','detailParameter','pictureParameter'))
+        put(parent,tag,self.cache[key],('c','tl','tfl','v','parameter','detailParameter','pictureParameter','note'))
 
     def localized_text(self, parent, tag, text, before=()):
         field = ensure(parent, tag, before)
@@ -521,9 +551,14 @@ class SheetWriter:
 
     def cell(self, r, c, updates):
         allowed = {'type','value','align','wrap','detail','bold','italic','underline','size','borders','numberFormat',
-                   'face','strikeout','textColor','backColor','borderColor','vertical','indent'}
+                   'face','strikeout','textColor','backColor','borderColor','vertical','indent',
+                   'resetFormat','note','formatted'}
         if updates.keys() - allowed:
             raise ValueError(tr('Неизвестное свойство ячейки'))
+        if any(type(updates[k]) is not bool for k in ('resetFormat', 'formatted') if k in updates):
+            raise ValueError(tr('Недопустимое свойство ячейки'))
+        if 'note' in updates:
+            verify_text(updates['note'])
         if 'numberFormat' in updates and len(verify_text(updates['numberFormat'])) > 1024:
             raise ValueError(tr('Укажите формат длиной от 1 до 1024 символов'))
         for name in ('textColor', 'backColor', 'borderColor'):
@@ -548,6 +583,9 @@ class SheetWriter:
         prev=info.get('cells',{}).get(c,{})
         if prev.get('special'):
             raise ValueError(tr('Ячейка со значением или картинкой доступна только для чтения'))
+        if not prev and all((k in ('value', 'detail', 'note') and v == '') or k == 'resetFormat'
+                            for k,v in updates.items()):
+            return False
         if not prev and updates.get('value')=='' and 'type' not in updates:
             updates=updates.copy()
             del updates['value']
@@ -582,31 +620,76 @@ class SheetWriter:
             items[c]=item
         cell=ensure(items[c],'c')
         if first(cell,'f') is None:
-            put(cell,'f',0,('tl','parameter','detailParameter'))
+            put(cell,'f',0,('tl','tfl','parameter','detailParameter','note'))
         font=-1
-        # 新单元格没有旧类型，按读取时的顺序继承填充类型。
         kind='Text'
-        for ix in [*inherited,prev.get('f',0)]:
+        for ix in inherited:
             fmt=self.sheet['formats'][ix]
             font=int(fmt.get('font',font))
             kind=fmt.get('fillType',kind)
-        self.style(cell,'f',updates,prev.get('f',0),font)
-        if 'value' in updates or 'type' in updates:
+        old = self.sheet['formats'][prev.get('f',0)]
+        if not updates.get('resetFormat'):
+            font = int(old.get('font', font))
+        # Clearing a parameter should not leave a blank cell just to state the default fill type.
+        style = updates
+        if updates.get('type') == kind == 'Text' and updates.get('value') == '':
+            style = dict(updates, type=None)
+        self.style(cell,'f',style,prev.get('f',0),font)
+        if 'value' in updates or 'type' in updates or 'formatted' in updates:
             text=verify_text(updates.get('value',prev.get('value','')))
             if updates.get('type',prev.get('type',kind))=='Parameter':
                 if not re.fullmatch(r'[^\W\d]\w*',text):
                     raise ValueError(tr('Укажите имя параметра без пробелов и угловых скобок'))
                 remove(cell,'tl')
-                put(cell,'parameter',text,('detailParameter',))
+                remove(cell,'tfl')
+                put(cell,'parameter',text,('detailParameter','note'))
             else:
                 remove(cell,'parameter')
-                self.localized_text(cell, 'tl', text, ('detailParameter',))
+                rich = updates.get('formatted', prev.get('formatted', False))
+                tag, other = ('tfl','tl') if rich else ('tl','tfl')
+                if first(cell, other) is not None:
+                    if len(children(first(cell, other),'item')) > 1:
+                        raise ValueError(tr('Нельзя менять вид строки с несколькими переводами'))
+                    remove(cell, other)
+                if text or first(cell, tag) is not None:
+                    self.localized_text(cell, tag, text, ('detailParameter','note'))
+                    if not text and len(children(first(cell, tag),'item')) == 1:
+                        remove(cell, tag)
         if 'detail' in updates:
             if updates['detail']:
-                put(cell,'detailParameter',verify_text(updates['detail']))
+                put(cell,'detailParameter',verify_text(updates['detail']),('note',))
             else:
                 remove(cell,'detailParameter')
+        if 'note' in updates:
+            self.note(cell, updates['note'], r, c)
+        # An implicit column index depends on the previous record. Keep the next
+        # address explicit before dropping a cleared cell, including in a run.
+        if (('value' in updates or 'note' in updates or updates.get('resetFormat'))
+                and not cell.hasAttributes() and value(cell, 'f') == '0'
+                and all(n.localName == 'f' for n in children(cell))
+                and not items[c].hasAttributes() and all(n.localName in ('i','c') for n in children(items[c]))):
+            row.removeChild(items.pop(c))
+            indices.remove(c)
+            if c+1 in items and first(items[c+1], 'i') is None:
+                put(items[c+1], 'i', c+1, ('c',))
+            if not children(row):
+                put(row, 'empty', 'true')
+            return bool(prev)
         return True
+
+    def note(self, cell, text, r, c):
+        if not text:
+            remove(cell, 'note')
+            return
+        note = first(cell, 'note')
+        if note is None:
+            note = ensure(cell, 'note')
+            for tag, val in [('drawingType','Comment'), ('id',0), ('formatIndex',0),
+                             ('beginRow',r+1), ('beginRowOffset',-21), ('endRow',r), ('endRowOffset',51),
+                             ('beginColumn',c+1), ('beginColumnOffset',21), ('endColumn',c), ('endColumnOffset',408),
+                             ('autoSize','true'), ('pictureSize','Stretch')]:
+                put(note, tag, val)
+        self.localized_text(note, 'text', text, ('beginRow',))
 
     def area(self, index, edit, widths, row_limit, expand):
         if index.startswith('new'):
@@ -656,7 +739,47 @@ class SheetWriter:
         self.add(item,anchor)
         return end+1
 
-    def edit(self, changes, dump, *, expand=False):
+    def update_groups(self, group_edits):
+        for axis, tag in [('row','vg'), ('col','hg')]:
+            existing = {}
+            for node in children(self.root, tag):
+                start = int(value(node, 'b', '-1'))
+                if start >= 0:
+                    existing[start, int(value(node, 'e', str(start)))] = node
+            for (kind, start, end), add in group_edits.items():
+                if axis != kind:
+                    continue
+                if not add:
+                    if (start,end) in existing:
+                        self.removed.add(existing.pop((start,end)))
+                elif (start,end) not in existing:
+                    node = self.doc.createElement(tag)
+                    put(node,'b',start)
+                    if start != end:
+                        put(node,'e',end)
+                    existing[start,end] = node
+            stack = []
+            depth = 0
+            following = None
+            order = sorted(existing, key=lambda pair: (pair[0], -pair[1]))
+            for start,end in order:
+                while stack and start > stack[-1]:
+                    stack.pop()
+                if stack and end > stack[-1]:
+                    raise ValueError(tr('Группы могут быть вложены, но не могут пересекаться'))
+                stack.append(end)
+                depth = max(depth, len(stack))
+            for pair in reversed(order):
+                node = existing[pair]
+                if node.parentNode is None:
+                    self.add(node, following)
+                following = node
+            if axis == 'row' and any(k[0]=='row' for k in group_edits):
+                if not first(self.root, 'vgLevels'):
+                    self.add(self.doc.createElement('vgLevels'))
+                self.changed.add(put(self.root, 'vgLevels', depth))
+
+    def edit(self, changes, dump, *, expand=False, editor=False):
         if not isinstance(changes,dict) or len(changes)>MAX_CELLS:
             raise ValueError(tr('Неверный список изменений макета'))
         if not changes:
@@ -667,13 +790,38 @@ class SheetWriter:
                 zip(self.sheet['merges'],children(self.root,'merge'))}
         rects={(m['r'],m['c']):(m['h'],m['w']) for m in self.sheet['merges']}
         height=self.sheet['height']
-        row_limit=MAX_ROWS if expand else self.sheet['viewHeight']
+        row_limit=MAX_ROWS if expand or editor else self.sheet['viewHeight']
         widths={}
+        group_edits={}
         for key,v in changes.items():
             if not isinstance(v,dict) or not v:
                 raise ValueError(tr('Нет свойств для записи'))
+            if re.fullmatch(r'drawing:(?:new)?\d+',key):
+                import sheet_drawings
+                size = sheet_drawings.write(self, key.split(':')[1], v)
+                if size:
+                    height=max(height,size[0])
+                    widths['']=max(widths.get('',0),size[1])
+                continue
+            if key == 'printOptions':
+                import sheet_print
+                sheet_print.write(self, v)
+                continue
+            group = re.fullmatch(r'group:(row|col):(\d+):(\d+)', key)
+            if group and v.keys()=={'add'} and type(v['add']) is bool:
+                axis = group[1]
+                limit = MAX_ROWS if axis=='row' else MAX_COLUMNS
+                start = bounded(int(group[2]),0,limit-1)
+                end = bounded(int(group[3]),start,limit-1)
+                group_edits[axis,start,end] = v['add']
+                if v['add']:
+                    if axis=='row':
+                        height=max(height,end+1)
+                    else:
+                        widths['']=max(widths.get('',0),end+1)
+                continue
             if re.fullmatch(r'area:(?:new)?\d+',key):
-                height=max(height,self.area(key.split(':')[1],v,widths,row_limit,expand))
+                height=max(height,self.area(key.split(':')[1],v,widths,row_limit,expand or editor))
                 continue
             match=re.fullmatch(r'(?:(row|col|merge):)?(\d+)(?::(\d+))?',key)
             if not match:
@@ -683,12 +831,13 @@ class SheetWriter:
             info=self.sheet['rows'].get(r,{})
             gid=info.get('grid','')
             grid=self.sheet['grids'][gid]
-            if kind=='row' and match[3] is None and v.keys()=={'height'}:
-                bounded(v['height'],0,6000)
+            if kind=='row' and match[3] is None and v.keys()<={'height','hidden'}:
+                if 'height' in v:
+                    bounded(v['height'],0,6000)
                 self.style(self.row(r),'formatIndex',v,info.get('f',0))
                 height=max(height,r+1)
                 continue
-            col_limit=MAX_COLUMNS if expand else grid['viewSize']
+            col_limit=MAX_COLUMNS if expand or editor else grid['viewSize']
             c=bounded(int(match[3] or '-1'),0,col_limit-1)
             h=w=0
             if not kind:
@@ -696,8 +845,11 @@ class SheetWriter:
                     continue
                 if not self.cell(r,c,v):
                     continue
-            elif kind=='col' and v.keys()=={'width'}:
-                bounded(v['width'],1,6000)
+            elif kind=='col' and v.keys()<={'width','hidden','stretch','weight'}:
+                if 'width' in v:
+                    bounded(v['width'],0,6000)
+                if 'weight' in v:
+                    bounded(v['weight'],1,10000)
                 columns=self.columns(gid)
                 item=next((a for a in children(columns,'columnsItem') if int(value(a,'index','0'))==c),None)
                 if not item:
@@ -730,6 +882,15 @@ class SheetWriter:
             if kind!='col':
                 height=max(height,r+h+1)
             widths[gid]=max(widths.get(gid,0),c+w+1)
+        if group_edits:
+            self.update_groups(group_edits)
+        for r in self.cells:
+            item = self.rows[r]
+            row = first(item, 'row')
+            if (not row.hasAttributes() and not item.hasAttributes() and
+                    all(n.localName=='empty' for n in children(row)) and
+                    all(n.localName in ('index','row') for n in children(item))):
+                self.removed.add(item)
         self.grow(height,widths,check_size=expand)
         names=Counter(value(a,'name').casefold() for a in children(self.root,'namedItem') if a not in self.removed)
         if any(names[value(a,'name').casefold()]>1 for a in self.changed if a.localName=='namedItem'):
@@ -768,7 +929,8 @@ class SheetWriter:
         pending=[]
         for el in self.records():
             if el not in spans:
-                pending.append(el)
+                if el not in self.removed:
+                    pending.append(el)
                 continue
             if not pending and el not in self.changed and el not in self.removed:
                 continue
@@ -793,11 +955,11 @@ class SheetWriter:
         return bytes(out)
 
 
-def patch(raw, changes, dump=None, *, expand=False):
+def patch(raw, changes, dump=None, *, expand=False, editor=False):
     if b'<!DOCTYPE' in raw or b'\0' in raw:
         raise ValueError(tr('Ожидался XML в UTF-8 без DTD'))
     if not expand and isinstance(changes, dict) and 'shifts' in changes:
         import sheet_structure
-        return sheet_structure.apply(raw, changes, dump)
+        return sheet_structure.apply(raw, changes, dump, editor=editor)
     with minidom.parseString(raw) as doc:
-        return SheetWriter(raw,doc).edit(changes, dump, expand=expand)
+        return SheetWriter(raw,doc).edit(changes, dump, expand=expand, editor=editor)

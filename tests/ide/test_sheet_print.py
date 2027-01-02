@@ -24,7 +24,9 @@ class PrintPreview(Browser):
     def test_pagination_repeat_and_close(self):
         with self.session() as page:
             open_sheet(page)
-            select(page, 'cell="0:0"', 'cell="79:6"')
+            select(page, 'cell="0:0"')
+            page.locator("#sheetViewport").evaluate("v=>v.scrollTop=v.scrollHeight")
+            page.locator('[data-cell="79:6"]').click(modifiers=["Shift"])
             page.click("#sheetPrint")
             expect(page.locator("#printArea")).to_have_value("A1:G80")
             repeat = page.locator("#printRepeat")

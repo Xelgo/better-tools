@@ -324,6 +324,7 @@
             <div id="dcs" hidden style="flex:1;min-width:0;min-height:0"></div>
             <div id="sheet" hidden>
               <div class="sheetBar">
+                <button id="sheetMenu" aria-haspopup="menu"><span data-icon="table-2"></span>Таблица</button>
                 <select id="sheetArea" aria-label="Перейти к области"></select>
                 <button id="sheetAssign" title="Назначить имя…" aria-label="Назначить имя…" data-icon="plus"></button>
                 <button id="sheetRename" title="Переименовать область" data-icon="pencil"></button>
@@ -367,10 +368,11 @@
                 <span class="sep"></span>
                 <button id="sheetBorders" aria-haspopup="dialog" title="Границы"><span data-icon="grid-2x2"></span>Границы…</button>
                 <button id="sheetMerge" data-icon="table-cells-merge" title="Объединить выделенные ячейки (Shift и щелчок)"></button>
-                <button id="sheetSplit" data-icon="table-cells-split" title="Разделить ячейки"></button>
+                <button id="sheetSplit" data-icon="table-cells-split" title="Снять объединение"></button>
+                <button id="sheetDivide" data-icon="columns-2" title="Разбить ячейку"></button>
                 <button id="sheetProps" title="Размеры и расшифровка"><span data-icon="table-properties"></span>Свойства</button>
               </div>
-              <div class="sheetBar">
+              <div class="sheetBar" id="sheetEntry">
                 <output id="sheetAddress"></output>
                 <select id="sheetType" aria-label="Заполнение">
                   <option value="Text">Текст</option><option value="Parameter">Параметр</option>
@@ -380,6 +382,19 @@
                 <output id="sheetSelection"></output>
                 <span id="sheetLock" hidden></span>
               </div>
+              <div class="sheetBar" id="sheetObjects" hidden>
+                <button id="sheetObjectsDone" data-icon="x" title="Вернуться к ячейкам"></button>
+                <select id="sheetObjectList" aria-label="Рисунок"></select>
+                <label>Ширина<input id="sheetObjectW" type="number" min="1" max="10000"/></label>
+                <label>Высота<input id="sheetObjectH" type="number" min="1" max="10000"/></label>
+                <input id="sheetObjectText" aria-label="Текст рисунка"/>
+                <select id="sheetObjectSize" aria-label="Расположение картинки"><option value="Proportionally">Вписать в рамку</option><option value="RealSize">Исходный размер</option><option value="Stretch">Растянуть</option></select>
+                <button id="sheetObjectReplace">Заменить из файла…</button>
+                <button id="sheetObjectFront" data-icon="bring-to-front" title="На передний план"></button>
+                <button id="sheetObjectBack" data-icon="send-to-back" title="На задний план"></button>
+                <button id="sheetObjectDelete" data-icon="trash-2" title="Удалить рисунок"></button>
+              </div>
+              <div class="sheetBar" id="sheetGroups" hidden></div>
               <div id="sheetViewport" tabindex="0" aria-label="Табличный документ">
                 <div id="sheetGrid" role="grid"></div>
               </div>
@@ -1142,6 +1157,24 @@
       <p id="preQuestion"></p>
       <div class="preButtons"><button id="preKeep" autofocus>Отмена</button><button id="preConfirm">Удалить</button></div>
     </dialog>
+    <dialog id="sheetHeaders">
+      <form>
+        <strong>Колонтитулы</strong>
+        <fieldset><legend>Верхний колонтитул</legend>
+          <label>Слева<textarea name="leftHeader" rows="3"></textarea></label>
+          <label>В центре<textarea name="centerHeader" rows="3"></textarea></label>
+          <label>Справа<textarea name="rightHeader" rows="3"></textarea></label>
+        </fieldset>
+        <fieldset><legend>Нижний колонтитул</legend>
+          <label>Слева<textarea name="leftFooter" rows="3"></textarea></label>
+          <label>В центре<textarea name="centerFooter" rows="3"></textarea></label>
+          <label>Справа<textarea name="rightFooter" rows="3"></textarea></label>
+        </fieldset>
+        <div><label>Номер первой страницы<input type="number" name="firstPageNumber" min="1" max="999999" required/></label>
+          <button type="button" id="sheetHeaderCancel">Отмена</button><button type="submit">Применить</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="sheetPrintDialog" aria-labelledby="sheetPrintTitle">
       <div class="wsBar">
         <strong id="sheetPrintTitle">Предварительный просмотр печати</strong>
@@ -1182,6 +1215,7 @@
           <option value="dashed">Штриховая</option><option value="double">Двойная</option>
         </select>
       </label>
+      <label>Цвет границ<input id="sheetBorderColor" type="color" value="#000000"/></label>
       <div>
         <button data-border="all">Все границы</button><button data-border="outside">Внешние</button>
         <button data-border="inside">Внутренние</button><button data-border="none">Без границ</button>
@@ -1190,13 +1224,36 @@
       </div>
       <form method="dialog"><button>Отмена</button></form>
     </dialog>
+    <dialog id="sheetAction" aria-labelledby="sheetActionTitle">
+      <form>
+        <strong id="sheetActionTitle"></strong>
+        <label>Строка<input id="sheetGoRow" type="number" min="1" required/></label>
+        <label>Колонка<input id="sheetGoCol" type="number" min="1" required/></label>
+        <label>Направление<select id="sheetDirection"></select></label>
+        <label>Примечание<textarea id="sheetNote" rows="4" maxlength="65535"></textarea></label>
+        <label>Текст<textarea id="sheetRich" rows="5" maxlength="65535"></textarea></label>
+        <div id="sheetRichTools">
+          <button type="button" data-tag="b" title="Полужирный"><b>Ж</b></button>
+          <button type="button" data-tag="i" title="Курсив"><i>К</i></button>
+          <button type="button" data-tag="u" title="Подчёркнутый"><u>Ч</u></button>
+          <button type="button" data-tag="">Обычный текст</button>
+        </div>
+        <div><button type="button" id="sheetActionCancel">Отмена</button><button type="submit">Применить</button></div>
+      </form>
+    </dialog>
     <dialog id="sheetDialog" aria-labelledby="sheetHeading">
       <form id="sheetProperties">
         <b id="sheetHeading"></b>
         <span id="sheetWarning" hidden>Ссылки в модуле владельца останутся прежними. Проверьте их вручную.</span>
         <label>Имя области<input id="sheetName" required pattern="[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*"/></label>
+        <label>Заполнение<select id="sheetFill"><option value="Text">Текст</option><option value="Parameter">Параметр</option><option value="Template">Шаблон</option></select></label>
+        <label>Содержимое<textarea id="sheetContent" rows="2" maxlength="65535"></textarea></label>
+        <label>Размещение текста<select id="sheetPlacement"><option value="Auto">Авто</option><option value="Wrap">Переносить</option><option value="Cut">Обрезать</option></select></label>
+        <label>Примечание<textarea id="sheetComment" rows="2" maxlength="65535"></textarea></label>
         <label>Высота строки<input id="sheetHeight" type="number" min="1" max="6000" placeholder="Авто"/></label>
-        <label>Ширина колонки<input id="sheetWidth" type="number" min="1" max="6000"/></label>
+        <label>Ширина колонки<input id="sheetWidth" type="number" min="1" max="6000" placeholder="Авто"/></label>
+        <label>Растягивать по горизонтали<input id="sheetStretch" type="checkbox"/></label>
+        <label>Весовой коэффициент<input id="sheetWeight" type="number" min="1" max="10000" required/></label>
         <label>Отступ<input id="sheetIndent" type="number" min="0" max="100"/></label>
         <label>Формат значения<input id="sheetNumberFormat" maxlength="1024" placeholder="ЧДЦ=2"/></label>
         <label>Расшифровка<input id="sheetDetail"/></label>
@@ -1650,7 +1707,9 @@
     <script src="dcsVariants.js"></script>
     <script src="dcs.js"></script>
     <script src="sheetPrint.js"></script>
+    <script src="sheetDrawings.js"></script>
     <script src="sheetLayout.js"></script>
+    <script src="sheetViewport.js"></script>
     <script src="sheetInteraction.js"></script>
     <script src="sheet.js"></script>
     <script src="roleMatrix.js"></script>

@@ -44,13 +44,14 @@ def test(root):
                 page.wait_for_selector('#sheet .mxCell',timeout=4000)
                 assert page.evaluate('active.path')==path+'/Ext/Template.xml'
             def fits_width():
+                page.select_option("#sheetZoom","fit")
                 page.wait_for_function("""() => {
                   const v=document.getElementById('sheetViewport'), g=document.getElementById('sheetGrid');
                   return Math.abs(g.getBoundingClientRect().width-v.clientWidth)<2 &&
                     v.scrollWidth<=v.clientWidth+1;
                 }""",timeout=3000)
             open_sheet(act)
-            assert page.input_value('#sheetZoom')=='fit'
+            assert page.input_value('#sheetZoom')=='100'
             fits_width()
             page.screenshot(path='.tools/mxl-act-fit.png')
             page.click('#sidebar')
@@ -95,6 +96,7 @@ def test(root):
             advance_file=root/advance/'Ext/Template.xml'
             before=advance_file.read_bytes()
             fits_width()
+            page.locator("#sheetViewport").evaluate("v=>v.scrollTop=v.scrollHeight")
             page.locator('[data-cell="74:25"]').click()
             page.keyboard.press('ArrowRight')
             page.keyboard.press('ArrowDown')
@@ -124,6 +126,8 @@ def test(root):
             assert 74 not in project(saved)['rows']
             page.reload()
             open_sheet(advance)
+            fits_width()
+            page.locator("#sheetViewport").evaluate("v=>v.scrollTop=v.scrollHeight")
             expect(page.locator('[data-cell="75:26"]')).to_have_text('Продолжение')
             expect(page.locator('[data-cell="77:28"]')).to_have_text('')
             check_label()

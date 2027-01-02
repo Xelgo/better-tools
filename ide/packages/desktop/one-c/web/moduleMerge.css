@@ -114,7 +114,7 @@
   min-height: 0;
   overflow: hidden;
 }
-.moduleColumns > div + div {
+.moduleColumns > div:not(:first-child) {
   border-left: 1px solid var(--line);
 }
 .moduleColumns > div > b {
