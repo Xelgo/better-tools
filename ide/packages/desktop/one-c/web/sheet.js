@@ -27,9 +27,12 @@ window.sheetEditor = (() => {
     t.history=[];
     t.redo=[];
     t.areaIndex=t.band=t.end=null;
+    t.collapsed ??= new Set();
+    t.object=null;
     t.nextArea=0;
     t.selection ??= {r:0,c:0};
-    t.scale ??= "fit";
+    t.scale ??= "100";
+    if (t.scale==="whole" || t.scale==="fit") trimView(t);
     t.scroll ??= [0,0];
     t.sheetQuery ??= "";
   }
@@ -38,27 +41,34 @@ window.sheetEditor = (() => {
     t.scroll=[viewport.scrollLeft/z,viewport.scrollTop/z];
     t.sheetQuery=search.value;
   }
-  const {heading,widthPx,heightPx,edges,format,model,display,width,geometry,element,box,color,paintCell,paintDrawings}=
+  const {widthPx,heightPx,edges,format,model,display,width,geometry,element,box,color,paintCell,paintDrawings}=
     window.sheetLayout({row,columns,areas,key,rowKey});
-  function header(t) {
-    const {r,c}=t.selection;
-    const xs=t.geometry.sizes.get(row(t,r).grid);
-    const head=grid.querySelector(".mxHeading");
-    if (!head) return;
-    head.replaceChildren();
-    for (let i=0;i<xs.length-1;i++) {
-      const col=box(element(head,"mxCol"+(i===c?" sel":""),i+1),xs[i],0,xs[i+1]-xs[i]);
-      col.dataset.col=i;
-      if (!readOnly(t)) element(col,"mxGrip");
-    }
-    element(head,"mxCorner",t.geometry.rail?tr("Области"):"◩").title=tr("Выделить всё");
+  const view=window.sheetViewport({viewport,grid,row,columns,key,valid,element,box,
+    geometry,paintCell,paintDrawings,readOnly,sync,remember});
+  function trimView(t) {
+    const s=t.sheet, used=extent(t,true);
+    for (const [id,g] of Object.entries(s.grids))
+      g.viewSize=Math.min(s.limits.columns,Math.max(1,g.size,used.widths.get(id))+2);
   }
   function scale(t) {
     // 固定 100% 会让窄模板留白。按实际可用空间计算比例，滚动坐标始终以未缩放的表格为准。
     viewport.dataset.scale=t.scale;
     const width=viewport.clientWidth, height=viewport.clientHeight;
     if (!width || !height) return;
-    const byWidth=width/t.geometry.maxWidth;
+    const used=extent(t,true);
+    let fitWidth=0;
+    for (const [gid,xs] of t.geometry.sizes) {
+      const last=Math.min(xs.length-1,Math.max(1,used.widths.get(gid))+2);
+      fitWidth=Math.max(fitWidth,xs[last]);
+    }
+    // Avoid rendering millions of cells when fitting a distant sparse edit.
+    const byWidth=width/Math.max(1,fitWidth);
+    if ((t.scale==="whole" || t.scale==="fit") && byWidth<.15 ||
+        t.scale==="whole" && height/t.geometry.tops[used.height]<.15) {
+      t.scale=zoom.value=viewport.dataset.scale="100";
+      status(tr("Большой макет открыт в масштабе 100%"),true);
+    }
+    grid.style.width=(t.scale==="fit" || t.scale==="whole"?fitWidth:t.geometry.maxWidth)+"px";
     const last=t.scale==="whole"?Math.min(t.sheet.viewHeight,
       Math.max(extent(t,true).height+2,t.selection.r+1,(t.end?.r??0)+1)):t.sheet.viewHeight;
     const z=t.scale==="fit" ? byWidth : t.scale==="whole"
@@ -70,63 +80,39 @@ window.sheetEditor = (() => {
   }
   function render(t) {
     const s=t.sheet;
+    $("sheetEntry").hidden=!!t.hideEntry;
+    grid.classList.toggle("monochrome",!!t.monochrome);
     t.reflow=false;
-    t.geometry=geometry(t);
+    view.layout(t);
     const first=Math.min(t.selection.r,s.viewHeight-1);
+    $("sheetGroups").hidden=t.hideGroups || !t.geometry.groups.length;
+    $("sheetGroups").replaceChildren();
+    for (const g of t.geometry.groups) {
+      const button=document.createElement("button");
+      button.textContent=(t.collapsed.has(g.id)?"+ ":"− ")+(g.axis==="row"?"R":"C")+(g.start+1)+"–"+(g.end+1);
+      button.title=t.collapsed.has(g.id)?tr("Развернуть группу"):tr("Свернуть группу");
+      button.onclick=()=>{
+        if (t.collapsed.has(g.id)) t.collapsed.delete(g.id);
+        else t.collapsed.add(g.id);
+        remember(t);
+        render(t);
+        viewport.focus({preventScroll:true});
+      };
+      $("sheetGroups").append(button);
+    }
     const col=Math.min(t.selection.c,columns(t,first).viewSize-1);
     const origin=t.geometry.covered.get(key(first,col));
     t.selection=origin?{r:origin.r,c:origin.c}:{r:first,c:col};
-    const {tops,sizes,maxWidth,rail,gutter}=t.geometry;
-    grid.style.setProperty("--rail",rail+"px");
-    grid.style.setProperty("--gutter",gutter+"px");
-    grid.style.setProperty("--heading",heading+"px");
+    grid.replaceChildren();
     grid.classList.toggle("noGrid",!!t.hideGrid);
     $("sheetGridLines").setAttribute("aria-pressed",String(!t.hideGrid));
-    const frag=document.createDocumentFragment();
-    const head=element(frag,"mxHeading");
-    head.style.width=maxWidth+"px";
-    const nums=element(frag,"mxNums");
-    nums.style.height=(tops.at(-1)-heading)+"px";
-    let n=0;
-    for (let r=0;r<s.viewHeight;r++) {
-      const xs=sizes.get(row(t,r).grid);
-      n+=xs.length-1;
-      if (n>180000) throw Error(tr("Лист слишком большой для визуального редактора. Откройте XML."));
-      const num=box(element(nums,"mxNum",r+1),rail,tops[r]-heading,42,tops[r+1]-tops[r]);
-      num.dataset.row=r;
-      if (!readOnly(t)) element(num,"mxGrip");
-      for (let c=0;c<xs.length-1;c++) paintCell(t,frag,r,c,xs);
-    }
-    paintDrawings(t,frag);
     const sorted=areas(t).sort((a,b)=>a.r-b.r || a.c-b.c);
-    areaPicker.replaceChildren(new Option(tr("Области · {length}", { length: (sorted.length) + "" }),""));
-    for (const a of sorted) {
-      const title=a.name;
-      areaPicker.add(new Option(title,String(a.index)));
-      if (a.r>=0 && a.end>=a.r && a.end<s.viewHeight && a.c<0) {
-        const y=tops[a.r], h=tops[a.end+1]-y;
-        const tag=box(element(nums,"mxArea",title),0,y-heading,rail,h);
-        tag.title=title+" · "+(a.r+1)+"–"+(a.end+1);
-        tag.dataset.area=a.index;
-        for (const edge of [y,y+h])
-          box(element(frag,"mxEdge"),0,edge-1,maxWidth,0);
-      } else if (a.c>=0) {
-        const xs=sizes.get(a.grid || row(t,Math.max(0,a.r)).grid);
-        if (!xs) continue;
-        const left=xs[a.c],right=xs[a.right+1];
-        const y=tops[Math.max(0,a.r)],b=a.end<0?tops.at(-1):tops[a.end+1];
-        if (left!==undefined && right!==undefined) {
-          for (const x of [left,right]) box(element(frag,"mxEdge vert"),x,y,0,b-y);
-          for (const top of [y,b]) box(element(frag,"mxEdge"),left,top,right-left,0);
-        }
-      }
-    }
-    grid.replaceChildren(frag);
-    grid.style.width=maxWidth+"px";
-    grid.setAttribute("aria-rowcount",s.viewHeight);
+    areaPicker.replaceChildren(new Option(tr("Области · {length}", { length: String(sorted.length) }),""));
+    for (const a of sorted) areaPicker.add(new Option(a.name,String(a.index)));
     zoom.value=t.scale;
     search.value=t.sheetQuery;
     scale(t);
+    view.paint(t,true);
     sync(t);
   }
   function selectedArea(t) {
@@ -162,6 +148,10 @@ window.sheetEditor = (() => {
     const widths=new Map(Object.entries(t.sheet.grids).map(([k,g])=>[k,g.declaredSize ?? g.size]));
     let height=t.sheet.height;
     if (includeDraft) for (const [id,v] of Object.entries(t.changes)) {
+      if (id.startsWith("area:") && v.name && !v.remove && v.grid!==undefined) {
+        height=Math.max(height,v.end+1);
+        widths.set(v.grid,Math.max(widths.get(v.grid),v.right+1));
+      }
       const m=/^(?:(row|col|merge):)?(\d+)(?::(\d+))?$/.exec(id);
       if (!m) continue;
       const gid=row(t,m[2]).grid;
@@ -211,7 +201,7 @@ window.sheetEditor = (() => {
     }
     const cols=rect.c<0?used.widths.get(row(t,r).grid):rect.right-rect.c+1;
     $("sheetSelection").textContent=t.end || t.band ? rows+" × "+cols : "";
-    for (const tag of grid.querySelectorAll(".mxArea"))
+    for (const tag of grid.querySelectorAll(".mxArea,.mxTitle"))
       tag.classList.toggle("sel",tag.dataset.area===String(area?.index));
     $("sheetLock").hidden=!!t.support && t.sheet.writable && !m.special;
     $("sheetLock").innerHTML=icon("lock") + " " + esc(tr("Только чтение"));
@@ -230,9 +220,11 @@ window.sheetEditor = (() => {
     $("sheetWrap").disabled=!!locked;
     $("sheetWrap").setAttribute("aria-pressed",String(m.wrap==="Wrap"));
     $("sheetProps").disabled=!!locked;
-    $("sheetMerge").disabled=!!locked || !t.end;
+    $("sheetDivide").disabled=!!locked || !!t.band || !!t.end || t.geometry.merged.has(id);
+    $("sheetMerge").disabled=!!locked || (!t.end && (!t.geometry.merged.has(id) || !!t.geometry.merged.get(id)?.column));
     $("sheetSplit").disabled=!!locked || !t.geometry.merged.has(id) || !!t.geometry.merged.get(id)?.column;
-    header(t);
+    drawings.sync(t);
+    view.header(t);
     grid.querySelectorAll(".picked,.inRange,.mxNum.sel").forEach(e=>e.classList.remove("picked","inRange","sel"));
     grid.querySelector('[data-cell="'+id+'"]')?.classList.add("picked");
     grid.querySelector('[data-row="'+r+'"]')?.classList.add("sel");
@@ -255,15 +247,35 @@ window.sheetEditor = (() => {
     if (!valid(t)) return;
     t.band=band;
     t.areaIndex=areaIndex;
+    if (c>=columns(t,Math.max(0,r)).viewSize && (t.scale==="fit" || t.scale==="whole"))
+      t.scale=zoom.value="100";
+    if (view.ensure(t,Math.max(0,r),Math.max(0,c))) {
+      remember(t);
+      view.layout(t);
+      scale(t);
+      view.paint(t,true);
+    }
     r=Math.max(0,Math.min(t.sheet.viewHeight-1,r));
     c=Math.max(0,Math.min(columns(t,r).viewSize-1,c));
+    const {tops,sizes}=t.geometry;
+    const advance=(xs,i,back)=>{
+      const target=i;
+      while (i>=0 && i<xs.length-1 && xs[i]===xs[i+1]) i+=back?-1:1;
+      if (i<0 || i>=xs.length-1) {
+        i=target;
+        while (i>=0 && i<xs.length-1 && xs[i]===xs[i+1]) i+=back?1:-1;
+      }
+      return i>=0 && i<xs.length-1?i:target;
+    };
+    r=advance(tops,r,r<t.selection.r);
+    c=advance(sizes.get(row(t,r).grid),c,c<t.selection.c);
     const base=t.geometry.covered.get(key(r,c));
     if (base) ({r,c}=base);
     if (extend) t.end={r,c};
     else {t.selection={r,c};t.end=null;}
     sync(t);
     if (jump !== "none") {
-      const {tops,sizes,gutter}=t.geometry, xs=sizes.get(row(t,r).grid);
+      const {tops,sizes,gutter}=t.geometry, heading=tops[0], xs=sizes.get(row(t,r).grid);
       if (t.scale==="whole" && tops[r+1]>grid.offsetHeight) scale(t);
       const z=Number(grid.style.zoom)||1, span=t.geometry.merged.get(key(r,c));
       const x=xs[c]*z, y=tops[r]*z;
@@ -275,6 +287,7 @@ window.sheetEditor = (() => {
       else if (right>viewport.scrollLeft+viewport.clientWidth)
         viewport.scrollLeft=Math.min(x-gutter*z,right-viewport.clientWidth);
     }
+    if (view.paint(t)) sync(t);
     viewport.focus({preventScroll:true});
   }
   function change(t,updates,session,keepSelection=false) {
@@ -284,7 +297,21 @@ window.sheetEditor = (() => {
       end:keepSelection?t.end:null,band:keepSelection?t.band:null};
     for (const [id,patch] of Object.entries(updates)) {
       if (patch===null) delete h.after[id];
-      else h.after[id]=patch.remove?patch:{...t.changes[id],...patch};
+      else {
+        let base=t.changes[id];
+        if (patch.resetFormat && base) base=Object.fromEntries(Object.entries(base).filter(([k])=>
+          ["type","value","detail","formatted","note","borders","borderColor"].includes(k)));
+        h.after[id]=patch.remove?patch:{...base,...patch};
+        if (/^\d+:\d+$/.test(id)) {
+          const [y,x]=id.split(":");
+          const after=h.after[id];
+          if (!row(t,y).cells[x] && !after.value && !after.detail && !after.note &&
+              (!after.type || after.type==="Text") && !after.formatted &&
+              Object.keys(after).every(k=>["type","value","note","detail","formatted","resetFormat"].includes(k) ||
+                k==="borders" && Object.values(after.borders).every(v=>v==="none") && after.resetFormat))
+            delete h.after[id];
+        }
+      }
     }
     if (session && prev?.session===session && !t.redo.length) prev.after=h.after;
     else t.history.push(h);
@@ -305,7 +332,7 @@ window.sheetEditor = (() => {
       const temp=document.createDocumentFragment();
       paintCell(t,temp,r,c,t.geometry.sizes.get(row(t,r).grid));
       temp.firstChild.classList.add("picked");
-      grid.querySelector('[data-cell="'+key(r,c)+'"]').replaceWith(temp);
+      grid.querySelector('[data-cell="'+key(r,c)+'"]')?.replaceWith(temp);
     } else render(t);
     mark(t);
   }
@@ -316,8 +343,8 @@ window.sheetEditor = (() => {
     t.changes=redo?h.after:h.before;
     if (h.sheet) t.sheet=redo?h.nextSheet:h.sheet;
     t.selection=redo && h.nextSelection ? h.nextSelection : h.selection;
-    t.end=h.end;
-    t.band=h.band;
+    t.end=redo && h.sheet?null:h.end;
+    t.band=redo && h.sheet?null:h.band;
     t.areaIndex=null;
     remember(t);
     render(t);
@@ -359,19 +386,28 @@ window.sheetEditor = (() => {
       from:at+1,to:at+count
     }),{title:label,yes:tr("Удалить"),danger:true})) return;
     if (!current()) return;
+    await structure(t,{axis,at,count,remove});
+  }
+  async function structure(t,step) {
+    if (!valid(t) || readOnly(t) || t.previewing) return;
+    const {axis,at,rect}=step;
+    const {changes:before,sheet,selection:origin,end,band}=t;
+    const current=()=>valid(t) && !readOnly(t) && t.selection===origin && t.end===end &&
+      t.band===band && t.changes===before && t.sheet===sheet;
     const {shifts=[],...edits}=before;
-    const changes={shifts:[...shifts,{axis,at,count,remove,edits}]};
+    const changes={shifts:[...shifts,{...step,edits}]};
     try {
       t.previewing=metadataTools.post("preview",{path:t.path,revision:t.revision,changes});
       const {sheet:nextSheet}=await t.previewing;
       if (!current()) return;
-      const nextSelection=axis==="row" ? {r:Math.min(at,nextSheet.height-1),c:0}
+      const nextSelection=rect?{r:rect.r,c:rect.c}:axis==="row" ? {r:Math.min(at,nextSheet.height-1),c:0}
         : {r:0,c:Math.min(at,nextSheet.grids[""].size-1)};
-      t.history.push({before,after:changes,selection:t.selection,nextSelection,sheet,nextSheet});
+      t.history.push({before,after:changes,selection:t.selection,nextSelection,sheet,nextSheet,end,band});
       t.redo=[];
       t.changes=changes;
       t.sheet=nextSheet;
       t.selection=nextSelection;
+      view.ensure(t,nextSelection.r,nextSelection.c);
       t.end=t.band=t.areaIndex=null;
       remember(t);
       render(t);
@@ -386,10 +422,18 @@ window.sheetEditor = (() => {
   }
   // Check the whole selection before creating a single undo step. Merged cells
   // have one editable origin, including when a whole row or column is selected.
+  function boundedRange(t,a,used) {
+    const rows=a.r<0?used.height:a.end-a.r+1;
+    const cols=a.c<0?Math.max(...used.widths.values()):a.right-a.c+1;
+    if (rows*cols<=t.sheet.limits.cells) return true;
+    status(tr("Слишком большой диапазон. Выберите меньше ячеек."),true);
+    return false;
+  }
   function cellUpdates(t,patch) {
     const a=selection(t), used=extent(t), updates={};
     if (!checkSelection(t,a)) return;
     const start=Math.max(0,a.r), end=a.r<0?used.height-1:a.end;
+    if (!boundedRange(t,a,used)) return;
     for (let r=start;r<=end;r++) {
       if (a.r<0 && row(t,r).grid!==a.grid) continue;
       const left=Math.max(0,a.c), right=a.c<0?used.widths.get(row(t,r).grid)-1:a.right;
@@ -399,13 +443,19 @@ window.sheetEditor = (() => {
           status(tr("Выделите объединённую ячейку целиком"),true);
           return;
         }
-        if (t.geometry.covered.has(id)) continue;
+        if (t.geometry.covered.has(id) && !patch.resetFormat) continue;
         const cell=model(t,r,c);
         if (cell.special) {
           status(tr("В выделении есть ячейка только для чтения"),true);
           return;
         }
-        const changes=Object.fromEntries(Object.entries(patch).filter(([name,v])=>v!==cell[name]));
+        if (!t.changes[id] && !row(t,r).cells[c] && (patch.resetFormat || patch.value==="")) continue;
+        if (patch.resetFormat && patch.borders && m?.column) {
+          status(tr("Нельзя менять границы в объединённых колонках"),true);
+          return;
+        }
+        const changes=Object.fromEntries(Object.entries(patch).filter(([name,v])=>v!==cell[name] || name==="resetFormat"));
+        if (patch.resetFormat && patch.borders) changes.borders=patch.borders;
         if (Object.keys(changes).length) updates[id]=changes;
       }
     }
@@ -418,8 +468,15 @@ window.sheetEditor = (() => {
     else sync(t);
     viewport.focus({preventScroll:true});
   }
-  function clear(t) {
-    apply(t,{value:"",type:"Text",detail:""});
+  function clear(t,mode="content") {
+    if (mode==="borders") return applyBorders(t,"none");
+    const patch=mode==="format"?{}:{value:"",type:"Text",detail:"",formatted:false};
+    if (mode!=="content") patch.resetFormat=true;
+    if (mode==="all") {
+      patch.note="";
+      patch.borders=Object.fromEntries(edges.map(edge=>[edge+"Border","none"]));
+    }
+    apply(t,patch);
   }
   function dimensions(t,axis,start,end,value) {
     const updates={},r=t.selection.r,gid=row(t,r).grid;
@@ -444,10 +501,11 @@ window.sheetEditor = (() => {
     const patch=dimensions(t,axis,start,end,value);
     if (Object.keys(patch).length) change(t,patch,null,true);
   }
-  window.bindSheetInteraction({viewport,grid,field,valid,readOnly,columns,key,select,extent,moveArea,
-    cellChange,history,render,remember,resize,clear,shift,widthPx,heightPx});
+  const drawings=sheetDrawings.bind({grid,viewport,change,render,remember,valid,readOnly});
+  window.bindSheetInteraction({viewport,grid,field,drawings,valid,readOnly,columns,key,select,extent,moveArea,
+    cellChange,history,render,remember,resize,clear,shift,widthPx,heightPx,structure,selection,model,change});
   const pasteFromClipboard=window.bindSheetClipboard({viewport,valid,readOnly,selection,extent,checkSelection,
-    row,columns,key,model,display,change});
+    row,key,model,display,change,clear,boundedRange,ensure:view.ensure});
   $("sheetGridLines").onclick=()=>{
     active.hideGrid=!active.hideGrid;
     grid.classList.toggle("noGrid",active.hideGrid);
@@ -477,14 +535,15 @@ window.sheetEditor = (() => {
   $("sheetWrap").onclick=e=>apply(active,{wrap:e.currentTarget.getAttribute("aria-pressed")==="true"?"Cut":"Wrap"});
   $("sheetMerge").onclick=()=>{
     const t=active, a=range(t);
-    if (!a.h && !a.w) return;
+    if (!a.h && !a.w) return $("sheetSplit").click();
+    if (!boundedRange(t,selection(t),extent(t))) return;
     for (let y=a.r;y<=a.r+a.h;y++) {
       if (row(t,y).grid!==row(t,a.r).grid) return status(tr("Выбраны разные сетки колонок"),true);
       for (let x=a.c;x<=a.c+a.w;x++) {
         const id=key(y,x);
         if (t.geometry.covered.has(id) || t.geometry.merged.has(id))
           return status(tr("Сначала разделите пересекающиеся объединения"),true);
-        if ((y!==a.r || x!==a.c) && model(t,y,x).value)
+        if ((y!==a.r || x!==a.c) && (model(t,y,x).value || model(t,y,x).note || model(t,y,x).special))
           return status(tr("Объединение скроет заполненные ячейки"),true);
       }
     }
@@ -499,6 +558,7 @@ window.sheetEditor = (() => {
     const a=selection(t), updates={}, kind=side==="none"?"none":$("sheetLine").value;
     if (!checkSelection(t,a)) return;
     const rows=[], used=extent(t);
+    if (!boundedRange(t,a,used)) return;
     const columnMerges=t.sheet.merges.filter(m=>m.r===-1);
     for (let r=Math.max(0,a.r);r<=(a.r<0?used.height-1:a.end);r++)
       if (a.r>=0 || row(t,r).grid===a.grid) rows.push(r);
@@ -531,12 +591,17 @@ window.sheetEditor = (() => {
           }
         }
         updates[id]={borders:{...t.changes[id]?.borders,...patch}};
+        if (side!=="none" && $("sheetBorderColor").dataset.changed)
+          updates[id].borderColor=$("sheetBorderColor").value.toUpperCase();
       }
     }
     if (Object.keys(updates).length) change(t,updates,null,true);
   }
   $("sheetBorders").onclick=()=>{
-    const t=active, dialog=$("sheetBorderDialog");
+    const t=active, dialog=$("sheetBorderDialog"), picker=$("sheetBorderColor");
+    picker.value=color(t,model(t,t.selection.r,t.selection.c).fmt.borderColor)||"#000000";
+    delete picker.dataset.changed;
+    picker.oninput=()=>picker.dataset.changed="1";
     dialog.onclick=e=>{
       if (!e.target.dataset.border) return;
       dialog.close();
@@ -549,10 +614,18 @@ window.sheetEditor = (() => {
     const assign=action==="assign", rename=action==="rename", remove=action==="remove";
     if (assign && !checkSelection(t,selection(t))) return;
     const dialog=$("sheetDialog"), form=$("sheetProperties");
-    const rk=rowKey(r), cell=model(t,r,c);
+    const rk=rowKey(r), cell=model(t,r,c), gid=row(t,r).grid;
+    const own=t.sheet.formats[columns(t,r).cols[c]];
+    const prop=t.geometry.attributes.get(gid+":"+c);
+    const stretch=prop?.stretch ?? own?.autoWidthCalculation==="true";
+    const weight=prop?.weight ?? Number(own?.widthWeightFactor || 1);
+    const stretchBox=$("sheetStretch");
+    stretchBox.checked=stretch;
+    stretchBox.parentElement.hidden=stretchBox.disabled=assign || rename || remove;
     const inputs={sheetName:rename?a.name:"",sheetHeight:t.changes[rk]?.height ?? t.sheet.formats[row(t,r).f]?.height,
       sheetWidth:t.geometry.overrides.get(row(t,r).grid+":"+c) ?? width(t,r,c),sheetDetail:cell.detail,
-      sheetIndent:cell.indent,sheetNumberFormat:cell.numberFormat};
+      sheetIndent:cell.indent,sheetNumberFormat:cell.numberFormat,sheetContent:cell.value,
+      sheetPlacement:cell.wrap,sheetFill:cell.type,sheetComment:cell.note,sheetWeight:weight};
     $("sheetHeading").textContent=({assign:tr("Назначить имя"),rename:tr("Переименовать область"),
       remove:tr("Удалить имя \"{value}\"?", { value: (a?.name) + "" })}[action] || tr("Свойства · {value}", { value: (address(r,c)) + "" }));
     $("sheetWarning").hidden = !(rename || remove);
@@ -563,7 +636,7 @@ window.sheetEditor = (() => {
     for (const [id,v] of Object.entries(inputs)) {
       const input=$(id);
       input.parentElement.hidden=input.disabled=remove || (id==="sheetName")!==(rename || assign);
-      input.value=id==="sheetHeight" && !(v>0)?"":v;
+      input.value=(id==="sheetHeight" || id==="sheetWidth") && !(v>0)?"":v;
     }
     form.onsubmit=e=>{
       e.preventDefault();
@@ -592,11 +665,21 @@ window.sheetEditor = (() => {
           Object.assign(patch,dimensions(t,"row",rect.r<0?r:rect.r,rect.end<0?r:rect.end,height));
         }
         const widthValue=+$("sheetWidth").value;
-        if (widthValue && widthValue!==inputs.sheetWidth) {
+        if (widthValue!==inputs.sheetWidth) {
           if (!checkSelection(t,rect)) return;
           Object.assign(patch,dimensions(t,"col",rect.c<0?c:rect.c,rect.right<0?c:rect.right,widthValue));
         }
+        if (stretchBox.checked!==stretch || +$("sheetWeight").value!==weight) {
+          if (!checkSelection(t,rect)) return;
+          for (let x=rect.c<0?c:rect.c;x<=(rect.right<0?c:rect.right);x++) {
+            const id=colKey(r,x);
+            patch[id]={...patch[id],stretch:stretchBox.checked,weight:+$("sheetWeight").value};
+          }
+        }
         const style={};
+        for (const [input,prop] of [["sheetContent","value"],["sheetFill","type"],["sheetPlacement","wrap"],["sheetComment","note"]]) {
+          if ($(input).value!==inputs[input]) style[prop]=$(input).value;
+        }
         if (+$("sheetIndent").value!==inputs.sheetIndent) style.indent=+$("sheetIndent").value;
         if ($("sheetNumberFormat").value!==inputs.sheetNumberFormat) style.numberFormat=$("sheetNumberFormat").value;
         if (Object.keys(style).length) {
@@ -617,7 +700,7 @@ window.sheetEditor = (() => {
   $("sheetPrint").onclick=()=>{
     const t=active;
     if (!valid(t)) return;
-    if (Object.keys(t.sheet.grids).length!==1 || t.sheet.drawings)
+    if (Object.keys(t.sheet.grids).length!==1 || t.sheet.drawings>t.sheet.drawingItems.length || sheetDrawings.items(t).length)
       return status(tr("Просмотр печати доступен для одной сетки колонок без рисунков."),true);
     const used=extent(t,true);
     sheetPrint.open({...t,geometry:geometry(t)},selection(t),used,paintCell);
@@ -631,22 +714,31 @@ window.sheetEditor = (() => {
     if (!valid(t) || !t.geometry || !viewport.clientWidth) return;
     remember(t);
     t.scale=zoom.value;
+    if (t.scale==="whole" || t.scale==="fit") trimView(t);
+    view.layout(t);
     scale(t);
+    view.paint(t,true);
+    sync(t);
   }
   zoom.onchange=()=>rescale(active);
   // 首次尺寸通知可能早于 ide.js 声明 active，等页面脚本加载完再观察。
   document.addEventListener("DOMContentLoaded",()=>{
     new ResizeObserver(()=>{
       if (active?.scale==="fit" || active?.scale==="whole") rescale(active);
+      else view.schedule();
     }).observe(viewport);
   },{once:true});
   $("sheetNext").onclick=()=>{
     const q=normalized(search.value);
     if (!q) return search.focus();
     const t=active, hits=[];
-    for (const el of grid.querySelectorAll(".mxCell.filled")) {
-      if (normalized(el.textContent).includes(q)) hits.push(el.dataset.cell);
+    const ids=new Set(Object.keys(t.changes).filter(id=>/^\d+:\d+$/.test(id)));
+    for (const [r,rec] of Object.entries(t.sheet.rows)) for (const c of Object.keys(rec.cells)) ids.add(key(r,c));
+    for (const id of ids) {
+      const [r,c]=id.split(":").map(Number);
+      if (!t.geometry.covered.has(id) && normalized(display(model(t,r,c))).includes(q)) hits.push(id);
     }
+    hits.sort((a,b)=>{const [r,c]=a.split(":");const [y,x]=b.split(":");return r-y || c-x;});
     if (!hits.length) return status(tr("В макете нет совпадений"),true);
     const i=(hits.indexOf(key(t.selection.r,t.selection.c))+1)%hits.length;
     select(t,...hits[i].split(":").map(Number),false,"cell");

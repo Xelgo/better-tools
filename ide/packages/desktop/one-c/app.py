@@ -703,7 +703,7 @@ def save(dump, body, preview=False):
         raise ValueError(data.error or read_only_message(rel))
     if (preview and spreadsheet.is_template(path) and set(body) == {"path", "revision", "changes"}
             and isinstance(body["changes"], dict) and "shifts" in body["changes"]):
-        updated = spreadsheet.patch(raw, body["changes"], dump)
+        updated = spreadsheet.patch(raw, body["changes"], dump, editor=True)
         return dict(sheet=document(dump, rel, updated)["sheet"], revision=revision(raw))
     if sheet_owner is not None:
         updated = sheet_template.patch(raw, body['sheetChanges'], dump)
@@ -791,7 +791,7 @@ def save(dump, body, preview=False):
         updated, module_details = module_update(raw, body)
     elif spreadsheet.is_template(path):
         changes = body.get('changes')
-        updated = dcs.patch(raw, changes) if dcs.read(raw) is not None else spreadsheet.patch(raw, changes, dump)
+        updated = dcs.patch(raw, changes) if dcs.read(raw) is not None else spreadsheet.patch(raw, changes, dump, editor=True)
     else:
         if removals or "moveFormItem" in body:
             extension_forms.check_items(projected, removals, body.get("moveFormItem"))

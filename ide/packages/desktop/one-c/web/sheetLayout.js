@@ -1,18 +1,24 @@
 // Copyright (c) 2026 1c-form-viewer contributors. MIT, see licenses/BSLEdit/LICENSE.
 window.sheetLayout=function({row,columns,areas,key,rowKey}) {
   // Layout adapted from BSLEdit 1c-preview-core/template-preview.js (MIT, licenses/BSLEdit).
-  const heading=23, widthPx=7/8, heightPx=1/3;
+  const widthPx=7/8, heightPx=1/3;
   const canvas=document.createElement("canvas").getContext("2d");
   function format(t,r,c,saved=false) {
     const s=t.sheet, rec=row(t,r), cell=rec.cells[c], grid=columns(t,r);
     const fmt={};
-    for (const i of [s.default,grid.f,grid.cols[c],rec.f,cell?.f]) {
+    const draft=t.changes[key(r,c)];
+    for (const i of [s.default,grid.f,grid.cols[c],rec.f]) {
       const layer=s.formats[i];
       if (layer?.border!==undefined) for (const edge of edges) delete fmt[edge+"Border"];
       Object.assign(fmt,layer);
     }
+    const own=s.formats[cell?.f];
+    if (own?.border!==undefined) for (const edge of edges) delete fmt[edge+"Border"];
+    if (!saved && draft?.resetFormat) {
+      for (const k of [...edges.map(e=>e+"Border"),"border","borderColor","fillType"])
+        if (own?.[k]!==undefined) fmt[k]=own[k];
+    } else Object.assign(fmt,own);
     if (saved) return fmt;
-    const draft=t.changes[key(r,c)];
     if (draft?.borderColor) fmt.borderColor=draft.borderColor;
     for (const [prop,kind] of Object.entries(draft?.borders || {}))
       fmt[prop]=s.lineKinds[kind];
@@ -24,7 +30,7 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
     const font=t.sheet.fonts[fmt.font] || {height:8};
     return {
       value:src?.value || "",type:src?.type || fmt.fillType || "Text",detail:src?.detail || "",
-      special:src?.special,align:fmt.horizontalAlignment || "Left",wrap:fmt.textPlacement || "Auto",
+      note:src?.note||'',formatted:!!src?.formatted,special:src?.special,align:fmt.horizontalAlignment || "Left",wrap:fmt.textPlacement || "Auto",
       vertical:fmt.verticalAlignment || "Top",strikeout:font.strikeout==="true",
       textColor:fmt.textColor,backColor:fmt.backColor,indent:Number(fmt.indent)||0,numberFormat:fmt.format||"",
       scale:(Number(font.scale)||100)/100,
@@ -32,6 +38,19 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
       size:Math.abs(Number(font.height)) || 10,face:font.faceName || "Arial",fmt,
       ...t.changes[key(r,c)]
     };
+  }
+  function textRuns(target,text) {
+    // Only supported 1C inline tags become elements. Never parse a template as HTML.
+    let parent=target;
+    for (const part of text.split(/(<(?:b|i|u|\/)\s*>)/ig)) {
+      if (/^<\/\s*>$/.test(part)) {
+        if (parent!==target) parent=parent.parentElement;
+      } else if (/^<[biu]\s*>$/i.test(part)) {
+        const nested=document.createElement(part[1].toLowerCase());
+        parent.append(nested);
+        parent=nested;
+      } else parent.append(part);
+    }
   }
   function display(m) {
     return m.type==="Parameter" && m.value ? "<"+m.value+">" : m.value;
@@ -64,13 +83,36 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
     }
     return map;
   }
+  function groups(t) {
+    const items=new Map(t.sheet.groups.map(g=>["group:"+g.axis+":"+g.start+":"+g.end,g]));
+    for (const [id,v] of Object.entries(t.changes)) if (id.startsWith("group:")) {
+      const [,axis,start,end]=id.split(":");
+      if (v.add) items.set(id,{axis,start:+start,end:+end});
+      else items.delete(id);
+    }
+    return [...items].map(([id,g])=>({...g,id}));
+  }
   function geometry(t) {
-    const s=t.sheet, tops=[heading], sizes=new Map(), merged=merges(t), covered=new Map();
-    const rail=areas(t).some(a=>a.c<0)?116:0, gutter=rail+42;
-    const overrides=new Map(), added=new Map();
+    const all=groups(t), collapsed={row:new Set(),col:new Set()};
+    for (const g of all) if (t.collapsed?.has(g.id)) {
+      for (let i=g.start;i<=g.end && i<t.sheet.limits[g.axis==="row"?"rows":"columns"];i++) collapsed[g.axis].add(i);
+    }
+    const labels=areas(t).filter(a=>a.c>=0 && a.r>=0?!t.hideRects:!t.hideNames);
+    const lanes=[[],[]];
+    for (const a of labels.sort((a,b)=>(a.c<0?a.r:a.c)-(b.c<0?b.r:b.c))) {
+      const cols=a.c>=0, line=lanes[+cols];
+      const i=line.findIndex(end=>end<(cols?a.c:a.r));
+      a.lane=i<0?line.length:i;
+      line[a.lane]=cols?a.right:a.end;
+    }
+    const s=t.sheet, tops=[(t.noHeaders?0:23)+lanes[1].length*21], sizes=new Map(), merged=merges(t), covered=new Map();
+    const rail=lanes[0].length*116, gutter=rail+(t.noHeaders?0:42);
+    const overrides=new Map(), added=new Map(), attributes=new Map();
     for (const [id,v] of Object.entries(t.changes)) if (id.startsWith("col:")) {
       const [,r,c]=id.split(":");
-      overrides.set(row(t,r).grid+":"+c,v.width);
+      const colId=row(t,r).grid+":"+c;
+      if (v.width!==undefined) overrides.set(colId,v.width);
+      attributes.set(colId,v);
     } else if (/^\d+:\d+$/.test(id)) {
       const [r,c]=id.split(":").map(Number);
       if (!row(t,r).cells[c]) {
@@ -85,8 +127,10 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
         const xs=[gutter];
         let total=0;
         for (let c=0;c<g.viewSize;c++) {
-          const units=overrides.get(rec.grid+":"+c) ?? width(t,r,c);
-          total+=Math.max(0,units)*widthPx;
+          const override=overrides.get(rec.grid+":"+c);
+          const units=override===0?Number(s.formats[g.f]?.width || s.formats[s.default]?.width || 72):override ?? width(t,r,c);
+          const hidden=attributes.get(rec.grid+":"+c)?.hidden ?? (s.formats[g.cols[c]]?.hidden==="true");
+          if (!hidden && !collapsed.col.has(c)) total+=Math.max(0,units)*widthPx;
           xs.push(gutter+Math.round(total));
         }
         sizes.set(rec.grid,xs);
@@ -129,9 +173,10 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
         }
       }
       if (height<0) h=Math.min(h,Math.round(-height*heightPx));
-      tops.push(tops[r]+Math.max(3,h));
+      const hidden=t.changes[rowKey(r)]?.hidden ?? (s.formats[rec.f]?.hidden==="true");
+      tops.push(tops[r]+(hidden || collapsed.row.has(r)?0:Math.max(3,h)));
     }
-    return {sizes,tops,maxWidth,merged,covered,overrides,rail,gutter};
+    return {sizes,tops,maxWidth,merged,covered,overrides,rail,gutter,labels,groups:all,attributes};
   }
   function element(parent,cls,text) {
     const el=document.createElement("div");
@@ -177,8 +222,9 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
       el.classList.toggle("wrap",m.wrap==="Wrap" && m.type!=="Parameter");
       el.classList.toggle("cut",m.wrap==="Cut" || m.type==="Parameter");
       const content=document.createElement("span");
-      content.textContent=text;
-      el.title=text+(m.detail?tr("\nРасшифровка · {detail}", { detail: (m.detail) + "" }):"");
+      if (m.formatted) textRuns(content,text);
+      else content.textContent=text;
+      el.title=content.textContent+(m.detail?tr("\nРасшифровка · {detail}", { detail: (m.detail) + "" }):"");
       el.append(content);
       el.style.font=fontStyle(m);
       el.style.lineHeight="1.08";
@@ -220,18 +266,25 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
       el.style.left=(xs[c]-1)+"px";
       el.style.width=(right-xs[c]+1)+"px";
     }
+    if (m.note && !t.hideNotes) {
+      el.classList.add("withNote");
+      el.title=[el.title,m.note].filter(Boolean).join("\n");
+    }
     if (t.changes[id]) el.classList.add("changed");
   }
   function paintDrawings(t,parent) {
     const {tops,sizes}=t.geometry;
-    for (const d of t.sheet.drawingItems) {
+    for (const d of sheetDrawings.items(t)) {
       const xs=sizes.get(row(t,d.beginRow).grid);
+      if (!xs) continue;
       const x=xs[d.beginColumn]+d.beginColumnOffset*heightPx, y=tops[d.beginRow]+d.beginRowOffset*heightPx;
       const w=xs[d.endColumn]+d.endColumnOffset*heightPx-x, h=tops[d.endRow]+d.endRowOffset*heightPx-y;
       if (![x,y,w,h].every(Number.isFinite)) continue;
       const boxEl=box(element(parent,"mxDrawing"),x,y,w>0?w:60,h>0?h:20);
+      boxEl.dataset.object=d.index;
+      boxEl.classList.toggle("selected",t.object===d.index);
       const fmt=t.sheet.formats[d.formatIndex] || {}, font=t.sheet.fonts[fmt.font];
-      const url=d.pictureIndex && (t.sheet.pictures[d.pictureIndex] || t.sheet.pictures[d.pictureIndex-1]);
+      const url=d.png || (d.pictureIndex && t.sheet.pictures[d.pictureIndex-1]);
       if (url) {
         const image=new Image();
         image.src=url;
@@ -242,11 +295,15 @@ window.sheetLayout=function({row,columns,areas,key,rowKey}) {
         boxEl.textContent=d.text;
         if (font) boxEl.style.font=fontStyle({size:Number(font.height)||8,face:font.faceName||"Arial",scale:1,
           bold:font.bold==="true",italic:font.italic==="true"});
-        if (d.kind==="Text" || d.kind==="Rectangle") boxEl.style.border="1px solid "+(color(t,fmt.borderColor)||"#111");
+        const stroke=color(t,fmt.borderColor)||"#111";
+        if (d.kind==="Text" || d.kind==="Rectangle" || d.kind==="Ellipse") boxEl.style.border="1px solid "+stroke;
+        if (d.kind==="Ellipse") boxEl.style.borderRadius="50%";
+        if (d.kind==="Line") boxEl.style.backgroundImage="linear-gradient(to bottom right,transparent 49%,"+stroke+" 50%,transparent 51%)";
       }
       boxEl.style.backgroundColor=color(t,fmt.backColor);
       boxEl.style.color=color(t,fmt.textColor);
+      element(boxEl,"mxHandle");
     }
   }
-  return {heading,widthPx,heightPx,edges,format,model,display,width,geometry,element,box,color,paintCell,paintDrawings};
+  return {widthPx,heightPx,edges,format,model,display,width,geometry,element,box,color,paintCell,paintDrawings};
 };

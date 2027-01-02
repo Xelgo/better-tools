@@ -44,13 +44,14 @@ def test(root):
                 page.wait_for_selector('#sheet .mxCell',timeout=4000)
                 assert page.evaluate('active.path')==path+'/Ext/Template.xml'
             def fits_width():
+                page.select_option("#sheetZoom","fit")
                 page.wait_for_function("""() => {
                   const v=document.getElementById('sheetViewport'), g=document.getElementById('sheetGrid');
                   return Math.abs(g.getBoundingClientRect().width-v.clientWidth)<2 &&
                     v.scrollWidth<=v.clientWidth+1;
                 }""",timeout=3000)
             open_sheet(act)
-            assert page.input_value('#sheetZoom')=='fit'
+            assert page.input_value('#sheetZoom')=='100'
             fits_width()
             page.screenshot(path='.tools/mxl-act-fit.png')
             page.click('#sidebar')

@@ -1,6 +1,6 @@
 // Clipboard events belong to the grid. The in-cell editor keeps native text editing.
 window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,checkSelection,
-    row,columns,key,model,display,change}) {
+    row,key,model,display,change,clear,boundedRange,ensure}) {
   const sheetTsv="application/x-bettertools-sheet-tsv";
   const marker='id="bettertools-sheet-tsv"';
   const needsMarker=text=>text==="" || text.endsWith("\n") ||
@@ -17,6 +17,8 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
     const props={};
     if (m.type==="Parameter" || m.type==="Template") props.type=m.type;
     if (m.detail) props.detail=m.detail;
+    if (m.note) props.note=m.note;
+    if (m.formatted) props.formatted=true;
     if (m.numberFormat && m.numberFormat.length<=1024) props.numberFormat=m.numberFormat;
     for (const k of ["bold","italic","underline","strikeout"]) if (m[k]) props[k]=true;
     if (m.face!=="Arial" && m.face.length<=128) props.face=m.face;
@@ -49,6 +51,7 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
   }
   function copyRange(t) {
     const a=selection(t), used=extent(t), rows=[], styles=new Map();
+    if (!boundedRange(t,a,used)) return;
     const single=!t.end && !t.band;
     if (single) {a.end=a.r; a.right=a.c;}
     if (a.r<0) {
@@ -89,7 +92,12 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
   document.addEventListener("beforepaste",e=>{
     if (focused(active) && !readOnly(active)) e.preventDefault();
   });
-  document.addEventListener("copy",e=>{
+  document.addEventListener("beforecut",e=>{
+    if (focused(active) && !readOnly(active)) e.preventDefault();
+  });
+  function copy(e) {
+    const cut=e.type==="cut";
+    if (cut && (!focused(active) || readOnly(active))) return;
     if (!focused(active) || !e.clipboardData) return;
     e.preventDefault();
     const text=copyRange(active);
@@ -100,8 +108,11 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
       e.clipboardData.setData(sheetTsv,saved?.token || "1");
       // Clipboard.read() cannot see DataTransfer custom types. Keep a marker with the same copy.
       if (saved || needsMarker(text)) e.clipboardData.setData("text/html",htmlTable(text));
+      if (cut) clear(active,"all");
     } catch { status(tr("Не удалось скопировать ячейку"),true); }
-  });
+  }
+  document.addEventListener("copy",copy);
+  document.addEventListener("cut",copy);
   function decodeRange(text,internal,height,width) {
     text=text.replace(/\r\n?/g,"\n");
     if (!internal && !text.includes("\t")) return [[text]];
@@ -126,17 +137,18 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
     const token=saved?' data-copy="'+saved.token+'"':"";
     return "<table "+marker+token+">"+rows.map(values=>"<tr>"+values.map(cell).join("")+"</tr>").join("")+"</table>";
   }
-  function paste(t,text,internal,token,html) {
+  function paste(t,text,internal,token,html,mode) {
     const rich=saved && text.replace(/\r\n?/g,"\n")===saved.text &&
       (token===saved.token || html.includes('data-copy="'+saved.token+'"'));
+    if (mode && mode!=="text" && !rich) return status(tr("Сначала скопируйте ячейки в этом окне IDE"),true);
     const origin=selection(t);
     let r=Math.max(0,origin.r);
     // A column header belongs to one column set: start at its first row.
     if (origin.r<0) while (r<t.sheet.viewHeight-1 && row(t,r).grid!==origin.grid) r++;
     const c=Math.max(0,origin.c);
     const gid=row(t,r).grid, updates={};
-    const rows=decodeRange(text,internal,t.sheet.viewHeight-r,columns(t,r).viewSize-c);
-    if (!rows) return status(tr("Диапазон выходит за границы листа"),true);
+    const rows=decodeRange(text,internal,t.sheet.limits.rows-r,t.sheet.limits.columns-c);
+    if (!rows || rows.reduce((n,values)=>n+values.length,0)>t.sheet.limits.cells) return status(tr("Диапазон выходит за границы листа"),true);
     const single=rows.length===1 && rows[0].length===1;
     const spans=t.sheet.merges.filter(m=>m.r===-1 && m.grid===gid);
     for (const [dy,values] of rows.entries()) {
@@ -148,7 +160,14 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
         if (t.geometry.covered.has(id) || (!single && t.geometry.merged.has(id)))
           return status(tr("Сначала разделите пересекающиеся объединения"),true);
         if (cell.special) return status(tr("В выделении есть ячейка только для чтения"),true);
-        const style=rich?saved.styles.get(key(dy,dx)):null;
+        const style=rich && mode!=="text"?saved.styles.get(key(dy,dx)):null;
+        if (mode && mode!=="text") {
+          const patch=Object.fromEntries(Object.entries(style||{}).filter(([k])=>mode==="note"?k==="note":
+            mode==="borders"?["borders","borderColor"].includes(k):
+            !["note","type","detail","formatted","borders","borderColor"].includes(k)));
+          if (Object.keys(patch).length) updates[id]=patch;
+          continue;
+        }
         const type=style?.type || cell.type;
         const content=type==="Parameter" ? value.replace(/^<([^<>]+)>$/u,"$1") : value;
         if (cell.value===content && !style) continue;
@@ -163,7 +182,11 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
         if (style?.borders) updates[id].borders={...t.changes[id]?.borders,...style.borders};
       }
     }
-    if (Object.keys(updates).length) change(t,updates);
+    if (Object.keys(updates).length) {
+      const right=rows.reduce((max,row)=>Math.max(max,c+row.length-1),c);
+      ensure(t,r+rows.length-1,right);
+      change(t,updates);
+    }
   }
   document.addEventListener("paste",e=>{
     const data=e.clipboardData;
@@ -177,7 +200,7 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
     paste(active,text,internal,data.getData(sheetTsv),html);
   });
   // The WebView2 menu has no native Paste command. A late read must not follow the cursor.
-  return async function pasteFromClipboard() {
+  return async function pasteFromClipboard(mode) {
     const t=active;
     if (!focused(t) || readOnly(t)) return;
     const {selection,end,band}=t;
@@ -190,7 +213,7 @@ window.bindSheetClipboard = function({viewport,valid,readOnly,selection,extent,c
       const token=item.types.includes(sheetTsv)?await read(sheetTsv):"";
       const internal=!!token || html.includes(marker);
       if (!plain && !internal) continue;
-      if (current()) paste(t,text,internal,token,html);
+      if (current()) paste(t,text,internal,token,html,mode);
       return;
     }
     if (current()) status(tr("Вставка невозможна."));

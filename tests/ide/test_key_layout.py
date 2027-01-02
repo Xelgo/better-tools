@@ -810,8 +810,11 @@ class KeyLayout(Browser):
                     "1:4": dict(value="Строка 2"),
                 })
                 expect(page.locator('[data-cell="0:4"]')).to_have_css("border-left-color", "rgb(255, 0, 0)")
-                self.assertTrue(self.press(page, "KeyX", "x", "#sheetViewport", **keys))
-                self.assertFalse(enabled("cut"))
+                self.assertFalse(self.press(page, "KeyX", "x", "#sheetViewport", **keys))
+                self.assertTrue(enabled("cut"))
+                self.assertTrue(transfer("cut"))
+                self.assertEqual(page.evaluate("clip.getData('text/plain')"), "Строка 1")
+                self.assertTrue(self.press(page, "KeyZ", "z", "#sheetViewport", **keys))
                 self.assertTrue(self.press(page, "KeyZ", "z", "#sheetViewport", **keys))
                 self.assertEqual(page.evaluate("active.changes"), {})
                 # Both web views can deliver a native Paste, including custom clipboard types.
@@ -826,7 +829,7 @@ class KeyLayout(Browser):
                     # GTK needs the native editing command for a non-Latin layout as well.
                     for code, key in (("KeyC", "с"), ("KeyV", "м"), ("KeyX", "ч")):
                         self.assertFalse(self.fire(page, code, key)[2])
-                    self.assertEqual(page.evaluate("btDesktop.clipboardKeys"), ["v", "c", "v"])
+                    self.assertEqual(page.evaluate("btDesktop.clipboardKeys"), ["v", "c", "v", "x"])
                 else:
                     self.assertEqual(page.evaluate("commands"), ["paste"])
                 page.locator("#sheetValue").focus()

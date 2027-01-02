@@ -140,8 +140,8 @@ window.keyLayout = (() => {
     const focused = event.target.ownerDocument.activeElement;
     const frame = focused?.tagName === "IFRAME" ? focused.contentDocument : null;
     const target = frame ? frame.activeElement || frame.body : event.target;
-    // The sheet copies its own range without a DOM selection. It has no Cut command.
-    if (key === "c" && target === focused && target.id === "sheetViewport") return false;
+    // The sheet owns range operations without a DOM text selection.
+    if (target === focused && target.id === "sheetViewport") return false;
     // A checkbox, a radio button or a list has no text to copy.
     if (target.closest?.("input:not([type=checkbox], [type=radio]), textarea, [contenteditable], .monaco-editor")) return false;
     const selection = target.ownerDocument.getSelection();

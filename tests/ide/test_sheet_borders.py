@@ -349,7 +349,9 @@ class SheetCommands(Browser):
             page.evaluate("navigator.clipboard.writeText('Марка')")
             select(page, 'cell="0:0"')
             edit(page, "Cut")
-            self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Марка")
+            self.assertEqual(page.evaluate("navigator.clipboard.readText()"), "Строка 1")
+            expect(page.locator('[data-cell="0:0"]')).to_have_text("")
+            edit(page, "Undo")
             self.assertEqual(page.evaluate("active.changes"), {})
             page.locator("#sheetValue").evaluate("f => { f.focus(); f.setSelectionRange(0, 3); }")
             edit(page, "Copy")
@@ -496,7 +498,7 @@ class SheetCommands(Browser):
     def test_reject_partial_paste(self):
         with self.session() as page:
             open_sheet(page)
-            for target, reason in (("0:0", "объединения"), ("3:4", "только для чтения"), ("6:7", "границы")):
+            for target, reason in (("0:0", "объединения"), ("3:4", "только для чтения")):
                 select(page, f'cell="{target}"')
                 page.locator("#sheetViewport").evaluate(r"""el => {
                     const data = new DataTransfer();
@@ -506,6 +508,10 @@ class SheetCommands(Browser):
                 expect(page.locator("#status")).to_contain_text(reason)
                 self.assertFalse(page.evaluate("active.dirty"))
                 self.assertEqual(page.evaluate("active.changes"), {})
+
+            select(page, 'cell="6:7"')
+            clipboard_event(page, "paste", {"text/plain": "1\t2\n3\t4"})
+            expect(page.locator('[data-cell="7:8"]')).to_have_text("4")
 
     def test_xml_lock_reason(self):
         raw = SHEET.replace(b"<row>", b"<row><columnsID>missing</columnsID>", 1)

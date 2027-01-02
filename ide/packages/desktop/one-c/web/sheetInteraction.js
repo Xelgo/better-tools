@@ -1,8 +1,8 @@
 // Adapted from BSLEdit 1c-preview-core/browser/template-edit.js (197f485e).
 // Copyright (c) 2026 1c-form-viewer contributors. MIT, see licenses/BSLEdit/LICENSE.
 // Keep BetterTools' draft and undo stack as the only source of editable state.
-window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns,key,select,
-    extent,moveArea,cellChange,history,render,remember,resize,clear,shift,widthPx,heightPx}) {
+window.bindSheetInteraction=function({viewport,grid,field,drawings,valid,readOnly,columns,key,select,
+    extent,moveArea,cellChange,history,render,remember,resize,clear,shift,widthPx,heightPx,structure,selection,model,change}) {
   let drag,session,beforeRedo;
   const focus=()=>viewport.focus({preventScroll:true});
   const zoom=()=>Number(grid.style.zoom)||1;
@@ -28,7 +28,9 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
   }
   function edit(t,initial) {
     if (!valid(t) || field.disabled || grid.querySelector(".mxInput")) return;
-    const {r,c}=t.selection, cell=grid.querySelector(".picked");
+    const {r,c}=t.selection;
+    if (!grid.querySelector(".picked")) select(t,r,c,false,"cell");
+    const cell=grid.querySelector(".picked");
     if (!cell) return;
     const input=document.createElement("textarea");
     input.className="mxInput";
@@ -74,7 +76,7 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
     let {r,c}=t.selection;
     c+=back?-1:1+(t.geometry.merged.get(key(r,c))?.w||0);
     if (c<0 && r>0) {r--;c=columns(t,r).viewSize-1;}
-    else if (c>=columns(t,r).viewSize && r+1<t.sheet.viewHeight) {r++;c=0;}
+    else if (c>=t.sheet.limits.columns && r+1<t.sheet.limits.rows) {r++;c=0;}
     select(t,r,c,false,"cell");
   }
   function all(t) {
@@ -92,6 +94,11 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
     if (dest) select(t,...dest,e.shiftKey,"cell");
     else if ((e.key==="Tab" || e.code==="Tab") && !mod && !e.altKey) tab(t,e.shiftKey);
     else if (mod && e.code==="KeyA") all(t);
+    else if (mod && e.code==="KeyG") action(t,"go");
+    else if (mod && e.code==="KeyM" && !e.altKey) $("sheetMerge").click();
+    else if (mod && e.shiftKey && e.code==="KeyN") $("sheetAssign").click();
+    else if (mod && e.altKey && e.code==="KeyF") action(t,"rich");
+    else if (e.key==="Enter" && e.altKey) $("sheetProps").click();
     else if (mod && format) $(format).click();
     else if (e.key==="Escape" && drag) cancel();
     else if (e.key==="Escape") select(t,t.selection.r,t.selection.c);
@@ -198,39 +205,198 @@ window.bindSheetInteraction=function({viewport,grid,field,valid,readOnly,columns
   grid.ondblclick=e=>{
     if (e.target.closest(".mxCell")) edit(active);
   };
-  grid.oncontextmenu=e=>{
-    const t=active, header=e.target.closest("[data-row],[data-col]"), cell=e.target.closest("[data-cell]");
-    if (!valid(t) || !header && !cell) return;
+  const titles={
+    go:tr("Перейти к ячейке"),insert:tr("Раздвинуть"),delete:tr("Удалить ячейки"),
+    split:tr("Разбить ячейку"),note:tr("Примечание"),rich:tr("Форматированная строка")
+  };
+  function action(t,kind) {
+    if (!valid(t) || kind!=="go" && (readOnly(t) || field.disabled)) return;
+    const {r,c}=t.selection, cell=model(t,r,c), {r:top,c:left,end,right}=selection(t);
+    if (kind==="rich" && cell.type==="Parameter") return;
+    const rect={r:top,c:left,end,right};
+    const dialog=$("sheetAction"), form=dialog.querySelector("form"), direction=$("sheetDirection");
+    const y=$("sheetGoRow"), x=$("sheetGoCol"), note=$("sheetNote"), rich=$("sheetRich");
+    const axes={
+      insert:[tr("Вправо"),tr("Вниз")],delete:[tr("Влево"),tr("Вверх")],
+      split:[tr("По горизонтали · две колонки"),tr("По вертикали · две строки")]
+    }[kind];
+    $("sheetActionTitle").textContent=titles[kind];
+    $("sheetRichTools").hidden=kind!=="rich";
+    for (const [input,show] of [[x,kind==="go"],[y,kind==="go"],[direction,!!axes],[note,kind==="note"],[rich,kind==="rich"]])
+      input.parentElement.hidden=input.disabled=!show;
+    y.max=t.sheet.limits.rows; x.max=t.sheet.limits.columns;
+    y.value=r+1; x.value=c+1;
+    note.value=cell.note;
+    rich.value=cell.value;
+    if (axes) direction.replaceChildren(new Option(axes[0],"col"),new Option(axes[1],"row"));
+    $("sheetRichTools").onclick=e=>{
+      const tag=e.target.closest("[data-tag]")?.dataset.tag;
+      if (tag===undefined) return;
+      if (!tag) rich.value=rich.value.replace(/<(?:b|u|i|\/)>/gi,"");
+      else {
+        const a=rich.selectionStart,b=rich.selectionEnd;
+        const [start,end]=a===b?[0,rich.value.length]:[a,b];
+        rich.setRangeText("<"+tag+">"+rich.value.slice(start,end)+"</>",start,end,"end");
+      }
+      rich.focus();
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      dialog.close();
+      if (!valid(t)) return;
+      focus();
+      if (kind==="go") return select(t,+y.value-1,+x.value-1,false,"cell");
+      if (kind==="note" && note.value!==cell.note) cellChange({note:note.value});
+      if (kind==="rich" && rich.value!==cell.value)
+        cellChange({value:rich.value,formatted:/<(?:b|i|u)>/i.test(rich.value)});
+      if (axes) structure(t,{axis:direction.value,action:kind,rect});
+    };
+    $("sheetActionCancel").onclick=()=>dialog.close();
+    dialog.showModal();
+    if (kind==="go") y.select();
+  }
+  $("sheetDivide").onclick=()=>action(active,"split");
+  function hide(t,hidden) {
+    const {axis,start,end}=t.band, updates={};
+    for (let i=Math.min(start,end);i<=Math.max(start,end);i++) {
+      const id=axis==="row"?"row:"+i:"col:"+t.selection.r+":"+i;
+      const g=columns(t,t.selection.r);
+      const fmt=t.sheet.formats[axis==="row"?t.sheet.rows[i]?.f:g.cols[i]];
+      const draft=axis==="row"?t.changes[id]:t.geometry.attributes.get((t.sheet.rows[t.selection.r]?.grid||"")+":"+i);
+      if ((draft?.hidden ?? (fmt?.hidden==="true"))!==hidden) updates[id]={hidden};
+    }
+    if (Object.keys(updates).length) change(t,updates,null,true);
+    focus();
+  }
+  function group(t,add) {
+    const {axis,start,end}=t.band, lo=Math.min(start,end), hi=Math.max(start,end);
+    const id="group:"+axis+":"+lo+":"+hi;
+    if (t.geometry.groups.some(g=>g.axis===axis && g.start<=hi && lo<=g.end &&
+        !(lo<=g.start && hi>=g.end) && !(g.start<=lo && g.end>=hi)))
+      return status(tr("Группы могут быть вложены, но не могут пересекаться"),true);
+    change(t,{[id]:{add}},null,true);
+    focus();
+  }
+  function menu(t,e,main=false) {
+    const blocked=readOnly(t), locked=field.disabled, band=t.band;
+    const more=(title,glyph,items,disabled=false)=>[title,glyph,()=>projects.menuAt(e,items),disabled,"›"];
+    const press=(id,label,icon,hint)=>[label,icon,()=>$(id).click(),$(id).disabled,hint];
+    const view=(label,prop)=>[label,t[prop]?"":"check",()=>{
+      t[prop]=!t[prop];
+      remember(t);
+      render(t);
+      focus();
+    }];
+    const clipboard=(op)=>{
+      focus();
+      if (op==="paste" && navigator.clipboard?.read) return sheetEditor.pasteFromClipboard();
+      if (!document.execCommand(op)) status(op==="paste"?tr("Вставка невозможна."):tr("Не удалось скопировать ячейку"),true);
+    };
+    const names=[
+      press("sheetAssign",tr("Назначить имя…"),"plus","Ctrl+Shift+N"),
+      press("sheetRename",tr("Переименовать область"),"pencil"),
+      press("sheetRemove",tr("Убрать имя"),"trash-2"),null,
+      view(tr("Имена строк и колонок"),"hideNames"),view(tr("Имена ячеек"),"hideRects")
+    ];
+    const clearMenu=[
+      [tr("Формат"),"remove-formatting",()=>clear(t,"format")],
+      [tr("Рамки"),"grid-2x2",()=>clear(t,"borders")],
+      [tr("Содержимое"),"eraser",()=>clear(t),false,"Del"],
+      [tr("Всё"),"trash-2",()=>clear(t,"all")]
+    ];
+    const note=model(t,t.selection.r,t.selection.c).note;
+    const noteItem=[note?tr("Изменить примечание…"):tr("Вставить примечание…"),"message-square",()=>action(t,"note"),locked];
+    const rich=[titles.rich,"text",()=>action(t,"rich"),locked || $("sheetType").value==="Parameter","Ctrl+Alt+F"];
+    const props=press("sheetProps",tr("Свойства"),"table-properties","Alt+Enter");
+    const go=[titles.go+"…","locate",()=>action(t,"go"),false,"Ctrl+G"];
+    const groups=t.geometry.groups;
+    const current=band && groups.find(g=>g.axis===band.axis &&
+      g.start===Math.min(band.start,band.end) && g.end===Math.max(band.start,band.end));
+    const collapse=fold=>{
+      t.collapsed=new Set(fold?groups.map(g=>g.id):[]);
+      remember(t);
+      render(t);
+      focus();
+    };
+    const groupItems=[
+      [tr("Объединить в группу"),"plus",()=>group(t,true),blocked || !band || !!current],
+      [tr("Исключить из группы"),"minus",()=>group(t,false),blocked || !current],
+      [tr("Свернуть все группы"),"chevrons-up",()=>collapse(true),!groups.length],
+      [tr("Развернуть все группы"),"chevrons-down",()=>collapse(false),!groups.length]
+    ];
     const items=[];
-    if (header) {
-      const hit=bandAt(header.dataset);
-      if (t.band?.axis!==hit.axis || !includes(t.band,hit.start)) pickBand(t,hit);
-      const band=t.band;
+    if (main) {
+      items.push(more(tr("Вид"),"eye",[
+        view(tr("Отображать заголовки"),"noHeaders"),view(tr("Отображать сетку"),"hideGrid"),
+        view(tr("Отображать группы"),"hideGroups"),view(tr("Отображать примечания"),"hideNotes"),view(tr("Панель редактирования"),"hideEntry"),
+        [tr("Чёрно-белый просмотр"),t.monochrome?"check":"",()=>{
+          t.monochrome=!t.monochrome;
+          grid.classList.toggle("monochrome",t.monochrome);
+          focus();
+        }]
+      ]),more(tr("Форматирование"),"type",[
+        press("sheetBold",tr("Полужирный"),"bold","Ctrl+B"),press("sheetItalic",tr("Курсив"),"italic","Ctrl+I"),
+        press("sheetUnderline",tr("Подчёркнутый"),"underline","Ctrl+U"),rich,
+        press("sheetBorders",tr("Границы…"),"grid-2x2"),props
+      ]),more(tr("Группы"),"list",groupItems),more(tr("Имена"),"tag",names),
+      more(tr("Рисунки"),"image",drawings.commands(t)),
+      more(tr("Настройки печати"),"printer",sheetPrint.commands(t,extent(t,true),selection(t),change,blocked)),
+      press("sheetPrint",tr("Предварительный просмотр печати"),"printer"),
+        noteItem,null,go);
+    } else {
+      items.push([tr("Вырезать"),"scissors",()=>clipboard("cut"),locked,"Ctrl+X"],
+        [tr("Копировать"),"copy",()=>clipboard("copy"),false,"Ctrl+C"],
+        [tr("Вставить"),"clipboard-paste",()=>clipboard("paste"),blocked,"Ctrl+V"],
+        more(tr("Специальная вставка…"),"clipboard",["text","style","borders","note"].map((mode,i)=>[
+          [tr("Текст"),tr("Формат"),tr("Рамки"),tr("Примечание")][i],"clipboard-paste",()=>{
+            focus();
+            return sheetEditor.pasteFromClipboard(mode);
+          }
+        ]),blocked || !navigator.clipboard?.read),
+        [tr("Выделить всё"),"square-dashed",()=>all(t),false,"Ctrl+A"],null);
+    }
+    if (band) {
       const labels=band.axis==="row"
         ? [tr("Вставить строки выше"),tr("Вставить строки ниже"),tr("Удалить строки")]
         : [tr("Вставить колонки слева"),tr("Вставить колонки справа"),tr("Удалить колонки")];
       labels.forEach((label,i)=>items.push([
-        label,i===2?"trash-2":"plus",()=>shift(t,band,i===1,i===2,label),readOnly(t) || !!t.previewing,
+        label,i===2?"trash-2":"plus",()=>shift(t,band,i===1,i===2,label),blocked || !!t.previewing,
       ]));
+      if (!main) items.push(more(tr("Группы"),"list",groupItems));
+      items.push([tr("Скрыть"),"eye-off",()=>hide(t,true),blocked],[tr("Отобразить"),"eye",()=>hide(t,false),blocked],
+        [titles.insert,"plus",()=>shift(t,band,false,false,labels[0]),blocked || !!t.previewing],
+        [band.axis==="row"?tr("Высота строк…"):tr("Ширина колонок…"),"ruler",()=>{
+          $("sheetProps").click();
+          $(band.axis==="row"?"sheetHeight":"sheetWidth").select();
+        },locked]);
     } else {
-      if (!cell.matches(".inRange,.picked")) select(t,...cell.dataset.cell.split(":").map(Number));
-      items.push([tr("Редактировать"),"pencil",()=>edit(t),field.disabled,"F2"],
-        [tr("Объединить ячейки"),"table-cells-merge",()=>$("sheetMerge").click(),$("sheetMerge").disabled],
-        [tr("Разделить ячейки"),"table-cells-split",()=>$("sheetSplit").click(),$("sheetSplit").disabled]);
+      if (!main) items.push([tr("Редактировать"),"pencil",()=>edit(t),locked,"F2"]);
+      items.push(press("sheetMerge",$("sheetSplit").disabled?tr("Объединить ячейки"):tr("Снять объединение"),
+        "table-cells-merge","Ctrl+M"),
+        [titles.insert+"…","plus",()=>action(t,"insert"),locked || !!t.previewing],
+        press("sheetDivide",titles.split+"…","columns-2"),
+        [titles.delete+"…","trash-2",()=>action(t,"delete"),locked || !!t.previewing]);
+      if (!main) items.push(rich);
     }
-    projects.menuAt(e,[...items,null,
-      [tr("Копировать"),"copy",()=>{
-        focus();
-        if (!document.execCommand("copy")) status(tr("Не удалось скопировать ячейку"),true);
-      }],
-      [tr("Вставить"),"clipboard-paste",async()=>{
-        focus();
-        if (navigator.clipboard?.read) await sheetEditor.pasteFromClipboard();
-        else if (!document.execCommand("paste")) status(tr("Вставка невозможна."),true);
-      },readOnly(t)],
-      [tr("Очистить содержимое"),"eraser",()=>clear(t),field.disabled,"Del"],
-      [tr("Границы…"),"grid-2x2",()=>$("sheetBorders").click(),field.disabled],
-      [tr("Назначить имя…"),"plus",()=>$("sheetAssign").click(),readOnly(t)],
-      [tr("Свойства"),"table-properties",()=>$("sheetProps").click(),field.disabled]]);
+    items.push([tr("Очистить содержимое"),"eraser",()=>clear(t),locked,"Del"],
+      more(tr("Очистить"),"eraser",clearMenu,locked));
+    if (!main) items.push(null,noteItem,press("sheetBorders",tr("Границы…"),"grid-2x2"),names[0],go);
+    items.push(props);
+    projects.menuAt(e,items);
+  }
+  $("sheetMenu").onclick=e=>{
+    const {bottom,left}=e.currentTarget.getBoundingClientRect();
+    menu(active,{clientX:left,clientY:bottom,preventDefault(){}},true);
+  };
+  grid.oncontextmenu=e=>{
+    const t=active, header=e.target.closest("[data-row],[data-col]"), cell=e.target.closest("[data-cell]");
+    const label=e.target.closest("[data-area]");
+    if (!valid(t) || !header && !cell && !label) return;
+    if (label) moveArea(label.dataset.area);
+    else if (header) {
+      const hit=bandAt(header.dataset);
+      if (t.band?.axis!==hit.axis || !includes(t.band,hit.start)) pickBand(t,hit);
+    } else if (!cell.matches(".inRange,.picked")) select(t,...cell.dataset.cell.split(":").map(Number));
+    menu(t,e);
   };
 };
