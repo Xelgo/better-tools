@@ -292,7 +292,7 @@ async function save(api, { projectName, modulePath, revision, check }, change) {
   const result = { modulePath, project: kind, revision: saved.revision, ...saved.method,
     ...(saved.edits && { edits: saved.edits }),
     ...(saved.externalBuild && { build: saved.externalBuild }) };
-  return check ? checkSaved(api, path, result, change.method?.action) : result;
+  return check ? checkSaved(api, path, result, change.method?.action, saved.changedLines) : result;
 }
 
 export const editSource = (api, { edits, ...args }) => save(api, args, { edits });

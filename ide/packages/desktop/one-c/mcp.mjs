@@ -539,7 +539,7 @@ tool(
 registerModuleEdits(tool, api, moduleAddress);
 tool(
   "write_module_source",
-  'Записать весь модуль по revision из read_module_source. Для небольших правок используйте edit_module_source. Запись может заменить черновик (отмена в IDE по Ctrl+Z). Автосборку внешнего объекта отслеживайте по build и get_external_build_status. Пример {"projectName":"Учёт","modulePath":"CommonModules/Расчёты/Ext/Module.bsl","revision":"…","source":"","check":true}.',
+  'Записать весь модуль по revision из read_module_source. Для небольших правок используйте edit_module_source. Запись может заменить черновик (отмена в IDE по Ctrl+Z). Автосборку внешнего объекта отслеживайте по build и get_external_build_status. Пример {"projectName":"Учёт","modulePath":"CommonModules/Расчёты/Ext/Module.bsl","revision":"…","source":"Процедура Проба()\\nКонецПроцедуры","check":true}.',
   { ...moduleAddress, ...writeOptions, source: z.string() },
   (args) => writeModule(api, args),
   false,
@@ -556,7 +556,7 @@ tool(
 );
 tool(
   "edit_module_method",
-  'Изменить один метод по revision из read_module_source. Для replace и add передайте метод целиком с директивами в source. Для add можно указать after или region. В ответе строки метода, для delete — удалённые. Запись может заменить черновик (отмена в IDE по Ctrl+Z). Пример {"projectName":"Учёт","modulePath":"CommonModules/Расчёты/Ext/Module.bsl","revision":"…","action":"delete","name":"Проба","check":true}.',
+  'Изменить один метод по revision из read_module_source. Для replace и add передайте метод целиком с директивами в source. Для add можно указать after или region. В ответе строки метода, для delete — удалённые. Запись может заменить черновик (отмена в IDE по Ctrl+Z). Пример {"projectName":"Учёт","modulePath":"CommonModules/Расчёты/Ext/Module.bsl","revision":"…","action":"add","name":"Проба","source":"Процедура Проба()\\nКонецПроцедуры","check":true}.',
   {
     ...moduleAddress,
     ...writeOptions,

@@ -1,19 +1,24 @@
 """Prepare a single module publication from edits against the same saved revision."""
 
+from base64 import b64encode
 from bisect import bisect_right
 import codecs
 from difflib import get_close_matches
 from itertools import pairwise
+import json
+import unicodedata
 
 from language import tr
 from module_methods import EOL, Module, edit, line_breaks
 from sources import encode_text
 
+PLACES = 20
+
 
 def module_update(raw, body):
     if "edits" in body:
         if set(body) != {"path", "revision", "edits"}:
-            raise ValueError(tr("Передайте edits отдельно от других изменений модуля."))
+            raise ValueError("Передайте edits отдельно от других изменений модуля.")
         return Fragments(raw).apply(body["edits"])
     if "method" in body:
         updated, lines = edit(raw, body["method"])
@@ -26,7 +31,30 @@ def module_update(raw, body):
 
 
 def refusal(index, reason):
-    return ValueError(tr("Модуль не записан. Исправьте edits[{index}]. {reason}", dict(index=index, reason=reason)))
+    return ValueError(f"Модуль не записан. Исправьте edits[{index}]. {reason}")
+
+
+def difference(line, expected, actual):
+    reason = ""
+    if expected == actual + "\n":
+        reason = " В модуле нет переноса после строки."
+    elif unicodedata.normalize("NFC", expected) == unicodedata.normalize("NFC", actual):
+        reason = " Различается состав символов Unicode."
+    elif "".join(expected.split()) == "".join(actual.split()):
+        reason = " Различаются пробелы или табуляция."
+    column = next((i for i, (a, b) in enumerate(zip(expected, actual)) if a != b), min(len(expected), len(actual)))
+
+    def sample(value):
+        start = max(0, column - 32)
+        part = ("…" if start else "") + value[start:start + 80] + ("…" if len(value) > start + 80 else "")
+        return json.dumps(part, ensure_ascii=False).replace("\u00a0", "\\u00a0")
+
+    return f" Похожая строка {line}.{reason} В oldText {sample(expected)}, в модуле {sample(actual)}."
+
+
+def separated(left, right):
+    # A lone CR and a lone LF from different pieces must still count as two breaks.
+    return "\r" + right if left.endswith("\r") and right.startswith("\n") else right
 
 
 class Fragments:
@@ -59,56 +87,91 @@ class Fragments:
         count = len(self.starts)
         if (change.keys() - {"startLine", "endLine", "newText"} or type(first) is not int or type(last) is not int
                 or not 1 <= first <= count or not first - 1 <= last <= count):
-            raise ValueError(tr("Укажите строки от 1 до {count}. Для вставки перед N передайте startLine=N и endLine=N−1.",
-                                dict(count=count)))
+            raise ValueError(f"Укажите строки от 1 до {count}. Для вставки перед N передайте startLine=N и endLine=N−1. "
+                             "Чтобы дописать в конец, замените последнюю строку её текстом с продолжением через LF.")
         start = self.starts[first - 1]
         if last < first and not new:
-            raise ValueError(tr("Укажите текст для вставки в newText."))
+            raise ValueError("Укажите текст для вставки в newText.")
         end = self.starts[last] if last < count else len(self.text)
         block = new.removesuffix("\n") if last < count else new
         block = block.replace("\n", self.separator(start))
         if new and last < count:
             # A replacement inherits the final separator. An insertion precedes the current line.
             if last >= first:
-                block += self.separator(end - 1)
+                block += separated(block, self.separator(end - 1))
             elif start < len(self.text) or new.endswith("\n"):
                 block += self.separator(start)
         return start, end, block
 
     def hint(self, old, start, end):
-        target = old.split("\n", 1)[0]
+        target, newline, tail = old.partition("\n")
+        if newline:
+            # Among repeated first lines, use the occurrence with the longest matching prefix.
+            pos = self.text.find(target + "\n", start, end)
+            if pos >= 0:
+                low, high = len(target) + 1, min(len(old), end - start + 1)
+                while low + 1 < high:
+                    mid = (low + high) // 2
+                    match = self.text.find(old[:mid], start, end)
+                    if match < 0:
+                        high = mid
+                    else:
+                        pos, low = match, mid
+                offset = old.rfind("\n", 0, low) + 1
+                expected = old[offset:].partition("\n")[0]
+                actual = self.text[pos + offset:end].partition("\n")[0]
+                if expected == actual:
+                    expected += "\n"
+                return difference(self.line(pos + offset), expected, actual)
+            if self.text.endswith(target, start, end):
+                return difference(self.line(end), target + "\n", target)
+            # If the first line differs, the remainder can still identify it unambiguously.
+            if tail:
+                suffix = "\n" + tail
+                pos = self.text.find(suffix, start, end)
+                if pos >= 0 and self.text.find(suffix, pos + 1, end) < 0:
+                    line = self.line(pos)
+                    return difference(line, target, self.text[self.starts[line - 1]:pos])
         if end - start > 32000 or not 1 <= len(target) <= 160:
             return ""
         lines = self.text[start:end].split("\n")
+        normalized = unicodedata.normalize("NFC", target).replace("\u00a0", " ")
+        for i, value in enumerate(lines):
+            if unicodedata.normalize("NFC", value).replace("\u00a0", " ") == normalized:
+                return difference(self.line(start) + i, target, value)
         near = get_close_matches(target, (s for s in lines if 0 < len(s) <= 160), n=1)
         if not near:
             return ""
-        return tr(" Похожая строка {line} — {text}", dict(line=self.line(start) + lines.index(near[0]), text=near[0]))
+        return difference(self.line(start) + lines.index(near[0]), target, near[0])
 
-    def occurrences(self, old, start, end, replace_all):
+    def occurrences(self, old, start, end, replace_all, method):
         pos = self.text.find(old, start, end)
         if pos < 0:
-            raise ValueError(tr("Совпадений oldText — 0. Сверьте текст с read_module_source.") +
-                             self.hint(old, start, end))
+            message = "Совпадений oldText — 0. Сверьте текст с read_module_source."
+            if method:
+                message += " Поиск по method не включает комментарий над методом."
+            raise ValueError(message + self.hint(old, start, end))
         count, lines = 0, {}
         while pos >= 0:
             count += 1
             if replace_all or count == 1:
                 yield pos
-            if not replace_all:
+            if not replace_all and len(lines) <= PLACES:
                 lines[self.line(pos)] = None
             # Include overlapping matches in the count and in the common overlap check.
             pos = self.text.find(old, pos + 1, end)
         if count > 1 and not replace_all:
-            raise ValueError(tr("Совпадений oldText — {count}. Строки {lines}. Уточните текст, укажите method "
-                                "или передайте all=true.", dict(count=count, lines=", ".join(map(str, lines)))))
+            places = ", ".join(map(str, list(lines)[:PLACES])) + (" и другие" if len(lines) > PLACES else "")
+            raise ValueError(f"Совпадений oldText — {count}. Строки {places}. Уточните текст, укажите method "
+                             "или передайте all=true.")
 
     def by_text(self, change, new):
         old, name = change["oldText"], change.get("method")
+        if not isinstance(change.get("all", False), bool):
+            raise ValueError("Передайте all как true или false без кавычек.")
         if (change.keys() - {"oldText", "newText", "all", "method"} or not isinstance(old, str) or not old
-                or not isinstance(change.get("all", False), bool)
                 or "method" in change and (not isinstance(name, str) or not name)):
-            raise ValueError(tr("Передайте непустой oldText, при необходимости укажите имя method или all=true."))
+            raise ValueError("Передайте непустой oldText, при необходимости укажите имя method или all=true.")
         old = EOL.sub("\n", old)
         start, end = 0, len(self.text)
         if name:
@@ -118,7 +181,7 @@ class Fragments:
             if end < len(self.text):
                 end += 1
         blocks = {}
-        for pos in self.occurrences(old, start, end, change.get("all")):
+        for pos in self.occurrences(old, start, end, change.get("all"), name):
             eol = self.separator(pos) if "\n" in new else "\n"
             if eol not in blocks:
                 block = new.replace("\n", eol)
@@ -131,11 +194,11 @@ class Fragments:
         # Apply the Reader request limit to the expanded replacements too, especially with all=true.
         self.replacement_bytes += size
         if self.replacement_bytes > 32 * 1024 * 1024:
-            raise ValueError(tr("Текст замен превышает 32 МБ. Уточните oldText или ограничьте поиск методом."))
+            raise ValueError("Текст замен превышает 32 МБ. Уточните oldText или ограничьте поиск методом.")
 
     def resolve(self, change):
         if not isinstance(change, dict) or not isinstance(change.get("newText"), str) or "\0" in change["newText"]:
-            raise ValueError(tr("Передайте строку newText без нулевых символов."))
+            raise ValueError("Передайте строку newText без нулевых символов.")
         new = EOL.sub("\n", change["newText"])
         if "oldText" in change:
             yield from self.by_text(change, new)
@@ -146,36 +209,54 @@ class Fragments:
 
     def apply(self, edits):
         if not isinstance(edits, list) or not 1 <= len(edits) <= 50:
-            raise ValueError(tr("Передайте от 1 до 50 правок в edits."))
+            raise ValueError("Передайте от 1 до 50 правок в edits.")
         changes, results = [], []
         for index, change in enumerate(edits):
             before = len(changes)
             try:
                 changes.extend((start, end, index, block) for start, end, block in self.resolve(change))
+            except UnicodeEncodeError as exc:
+                raise refusal(index, "В newText есть непарный суррогат Unicode. Скопируйте символ целиком.") from exc
             except ValueError as exc:
                 raise refusal(index, str(exc)) from exc
             results.append(dict(count=len(changes) - before, ranges=[]))
         changes.sort()
         for (left, right, a, _), (start, end, b, _) in pairwise(changes):
             if start < right or left == right == start == end:
-                raise refusal(max(a, b), tr("Пересечение с edits[{other}] в строке {line}. Разделите участки "
-                                            "или объедините правки.", dict(other=min(a, b), line=self.line(start))))
+                if a == b:
+                    raise refusal(a, f"Пересечение совпадений oldText в строке {self.line(start)}. "
+                                     "Уточните фрагмент или задайте замену по строкам.")
+                raise refusal(max(a, b), f"Пересечение с edits[{min(a, b)}] в строке {self.line(start)}. "
+                              "Разделите участки или объедините правки.")
         return self.render(changes, results)
 
     def render(self, changes, results):
-        parts, cursor = [], 0
+        parts, cursor, previous = [], 0, ""
         for start, end, index, block in changes:
-            parts.extend((self.original[cursor:self.offset(start)], block))
+            for piece in (self.original[cursor:self.offset(start)], block):
+                parts.append(separated(previous, piece))
+                previous = piece or previous
             cursor = self.offset(end)
-        parts.append(self.original[cursor:])
+        parts.append(separated(previous, self.original[cursor:]))
         text = "".join(parts)
-        # Neighbouring CR and LF may have become one separator after a deletion.
+        # Only the Reader and MCP exchange the overflow bitmap, never the client.
+        extra = bytearray()
         pos, line = 0, 1
-        for i, (_, _, index, block) in enumerate(changes):
+        for i, (_, _, index, _) in enumerate(changes):
+            block = parts[2 * i + 1]
             start = pos + len(parts[2 * i])
             first = line + line_breaks(text, pos, start)
             pos = start + len(block)
             last = first + line_breaks(text, start, pos - 1) if block else first - 1
             line = first + line_breaks(text, start, pos)
-            results[index]["ranges"].append(dict(startLine=first, endLine=last))
-        return self.bom + text.encode("utf-8"), {"edits": results}
+            ranges = results[index]["ranges"]
+            if len(ranges) < PLACES:
+                ranges.append(dict(startLine=first, endLine=last))
+            elif first <= last:
+                extra.extend(bytes(max(0, last // 8 + 1 - len(extra))))
+                for number in range(first, last + 1):
+                    extra[number // 8] |= 1 << (number % 8)
+        details = {"edits": results}
+        if extra:
+            details["changedLines"] = b64encode(extra).decode("ascii")
+        return self.bom + text.encode("utf-8"), details
