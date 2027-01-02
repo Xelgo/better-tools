@@ -57,6 +57,7 @@ try {
   await client.connect(transport);
   const names = (await client.listTools()).tools.map(t => t.name);
   assert.equal(names.includes('set_configuration_properties'), full);
+  assert.equal(names.includes('edit_module_source'), full);
   if (!full) {
     const denied = await client.callTool({name:'list_workspaces', arguments:{}}).catch(() => ({isError:true}));
     assert(denied.isError);

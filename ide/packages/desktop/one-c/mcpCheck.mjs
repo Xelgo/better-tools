@@ -52,9 +52,35 @@ export async function checkObject(api, { projectName, ...args }) {
   return api("check-object", prefix + "Configuration.xml", args);
 }
 
-export async function checkModule(api, { projectName, modulePath, includeAll, offset, limit, waitSeconds }) {
-  const owner = await findProject(api, projectName);
-  const path = owner.prefix + modulePath;
+export async function checkModule(api, args) {
+  const owner = await findProject(api, args.projectName);
+  return checkFile(api, owner.prefix + args.modulePath, owner.kind, args);
+}
+
+// Keep the resolved project path. A later write can still supersede this revision during analysis.
+export async function checkSaved(api, path, result, action) {
+  const { modulePath, project, revision, edits } = result;
+  const saved = { ...result, saved: true };
+  const signal = AbortSignal.timeout(20000);
+  const request = (route, file, body) => api(route, file, body, signal);
+  try {
+    const check = await checkFile(request, path, project, { modulePath });
+    if (check.state === "checked") {
+      if (check.revision !== revision)
+        return { ...saved, check: { state: "stale", message: "После записи модуль изменился. Перечитайте его и вызовите check_module." } };
+      const ranges = edits?.flatMap((edit) => edit.ranges) ?? [];
+      if (action === "add" || action === "replace") ranges.push(result);
+      for (const row of check.diagnostics)
+        if (ranges.some(({ startLine, endLine }) => startLine <= row.line && row.line <= endLine)) row.changed = true;
+    }
+    return { ...saved, check };
+  } catch (error) {
+    const message = signal.aborted ? "Проверка заняла больше 20 секунд. Вызовите check_module." : error.message;
+    return { ...saved, check: { state: signal.aborted ? "timeout" : "failed", message } };
+  }
+}
+
+async function checkFile(api, path, project, { modulePath, includeAll = true, offset = 0, limit = 100, waitSeconds = 20 }) {
   const deadline = Date.now() + waitSeconds * 1000;
   let status = await api("bsl", path, { action: "status" });
   while (status.state === "starting" && Date.now() < deadline) {
@@ -63,7 +89,7 @@ export async function checkModule(api, { projectName, modulePath, includeAll, of
   }
   const reply = await api("bsl", path, { action: "checkFile", saved: true });
   const tabs = moduleTabs(reply.tabs);
-  const file = { modulePath, project: owner.kind, tabs };
+  const file = { modulePath, project, tabs };
   // Without a result there is no total: an agent must not read it as a module without errors.
   if (!reply.items || reply.skipped) {
     const state = reply.skipped ? "skipped" : reply.state;

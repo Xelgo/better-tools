@@ -1,5 +1,5 @@
 // Projects and modules for MCP. It stays free of the SDK, so tests run it with Node.js alone.
-import { findProject, findProjectByName, moduleTabs } from "./mcpCheck.mjs";
+import { checkSaved, findProject, findProjectByName, moduleTabs } from "./mcpCheck.mjs";
 
 // CR LF, a lone CR and LF each end a line, as in the editor, find_definition and find_usages.
 const LINES = /\r\n|\r|\n/;
@@ -272,7 +272,7 @@ export async function readModule(api, { projectName, modulePath, startLine, endL
   return { modulePath, project: kind, revision, source, ...moduleState(doc), ...(!support && { readOnly: true }) };
 }
 
-async function save(api, { projectName, modulePath, revision }, change) {
+async function save(api, { projectName, modulePath, revision, check }, change) {
   const { kind, path } = await moduleDocument(api, projectName, modulePath);
   let saved;
   try {
@@ -289,9 +289,13 @@ async function save(api, { projectName, modulePath, revision }, change) {
       ...moduleState(current),
     } });
   }
-  return { modulePath, project: kind, revision: saved.revision, ...saved.method,
+  const result = { modulePath, project: kind, revision: saved.revision, ...saved.method,
+    ...(saved.edits && { edits: saved.edits }),
     ...(saved.externalBuild && { build: saved.externalBuild }) };
+  return check ? checkSaved(api, path, result, change.method?.action) : result;
 }
+
+export const editSource = (api, { edits, ...args }) => save(api, args, { edits });
 
 export const writeModule = (api, { source, ...args }) => save(api, args, { text: source });
 
