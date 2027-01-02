@@ -78,6 +78,13 @@ class McpDefinition(McpArea):
                 structure = self.ask("get_module_structure", self.base.name, modulePath=self.form)
                 self.assertEqual([(m["name"], m["line"]) for m in structure["methods"]], [(caller, 3), (callee, 9)])
 
+    def test_usage_in_method_immediately_after_cr(self):
+        text = f"// Комментарий\rПроцедура Б()\r\n\t{self.target}();\r\nКонецПроцедуры\n" + method(self.target)
+        (self.base / self.form).write_bytes(text.encode())
+        found = self.ask("find_usages", self.base.name, modulePath=self.form, method=self.target)
+        self.assertEqual([(r["line"], r["column"], r["method"]) for r in found["results"]
+                          if r["project"] == self.base.name and r["path"] == self.form], [(3, 2, "Б")])
+
     def test_local_self_and_manager_calls(self):
         doc = self.manager.split("/")[1]
         write(self.base, self.manager, "&НаСервере\n" + method(self.target))

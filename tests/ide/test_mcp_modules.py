@@ -307,6 +307,11 @@ class McpModules(McpArea):
         self.assertEqual(saved["project"], "external")
         self.assertIn("Процедура Загрузить", self.text(root, OUTER))
         self.assertEqual(self.ask("search_in_code", "Обмен", query="Загрузить")["results"][0]["modulePath"], OUTER)
+        hit, = self.ask("search_methods", "Обмен", query="загрузить")["results"]
+        self.assertEqual(hit["modulePath"], OUTER)
+        item = dict(modulePath=OUTER, methods=[hit["name"]], revision=hit["revision"])
+        result, = self.ask("read_methods", "Обмен", items=[item])["items"]
+        self.assertEqual(result["methods"][0]["source"], method("Загрузить").strip())
 
     def test_names_of_external_files(self):
         for name in ("Отчёт-продажи", "Отчёт за 2026 год", "Обмен v1.2 (копия)"):
@@ -362,7 +367,11 @@ class McpModules(McpArea):
         self.assertEqual([m for m in self.ask("list_modules", "Учёт")["objects"] if m.startswith(("Расш", "Обр"))], [])
         for word in ("Свой", "Выгрузить"):
             self.assertEqual(self.ask("search_in_code", "Учёт", query=word)["results"], [])
+            self.assertEqual(self.ask("search_methods", "Учёт", query=word)["results"], [])
         outer = "Расширения/Вложенное/" + COMMON
+        self.assertEqual(self.ask("search_methods", "Учёт", query="Свой", modulePath=outer)["unread"], [outer])
+        result, = self.ask("read_methods", "Учёт", items=[dict(modulePath=outer, methods=["Свой"])])["items"]
+        self.assertEqual(result["status"], "unread")
         revision = self.revision("Вложенное")
         variant = "расширения/вложенное/" + COMMON
         self.assertIn("error", self.ask("read_module_source", "Учёт", modulePath=variant))

@@ -58,8 +58,8 @@ FORM_PARTS = words("Элементы Items Команды Commands Параме�
 LOOP = words("Для For Каждого Each Перем Var")
 STARTS = words("; Тогда Then Цикл Do Иначе Else Попытка Try Исключение Except Экспорт Export КонецЕсли EndIf КонецЦикла EndDo : #")
 
-HEAD = re.compile(r'^[^\S\n]*(?:&\w+(?:[^\S\n]*\([^)\n]*\))?\s*)*(?:(?:Асинх|Async)\s+)?(?:' + "|".join(ENDINGS)
-                  + r")\s+(\w+)\s*\(", re.I | re.M)
+HEAD = re.compile(r'(?<![^\r\n])[^\S\r\n]*(?:&\w+(?:[^\S\r\n]*\([^)\r\n]*\))?\s*)*'
+                  r'(?:(?:Асинх|Async)\s+)?(?:' + "|".join(ENDINGS) + r")\s+(\w+)\s*\(", re.I)
 END = re.compile(r"(?<!\w)(?:" + "|".join(sorted(ENDS)) + r")(?!\w)", re.I)
 QUERY = re.compile(r"(?<!\w)(?:ВЫБРАТЬ|SELECT|УНИЧТОЖИТЬ|DROP)(?!\w)"
                    r"|(?:(?<!\w)(?:ИЗ|FROM|СОЕДИНЕНИЕ|JOIN|ССЫЛКА|REFS|КАК|AS)\s|(?:ЗНАЧЕНИЕ|VALUE|ТИП|TYPE)\s*\()\s*\Z", re.I)

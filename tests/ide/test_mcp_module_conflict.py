@@ -88,6 +88,11 @@ class ModuleConflict(McpArea):
             self.assertNotIn("Черновик", json.dumps(conflict, ensure_ascii=False))
             self.assertEqual([tab["state"] for tab in conflict["tabs"]], ["edited"])
             self.assertEqual(self.read()["tabs"], conflict["tabs"])
+            result = self.ask("read_methods", "Учёт", items=[dict(modulePath=MODULE, methods=["Первый"])])
+            item, = result["items"]
+            self.assertEqual(item["tabs"], conflict["tabs"])
+            self.assertEqual(item["methods"][0]["source"], method("Первый").strip())
+            self.assertTrue(page.evaluate("active.dirty"))
             self.assertEqual(page.evaluate("editor.getValue()"), "// Черновик")
             self.assertEqual(self.text(self.root, MODULE), saved)
 

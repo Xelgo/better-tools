@@ -58,6 +58,7 @@ import debug_agent
 import debug_measures
 import object_removal
 from module_edits import module_update
+import mcp_methods
 import object_check
 import module_slots
 import bsl_definition
@@ -1126,7 +1127,7 @@ class Handler(WebFileHandler):
         upload = (self.path in ("/api/create", "/api/save", "/api/bsl")
                   and self.headers.get_content_type() == "application/octet-stream")
         if (not self.local() or self.path not in ('/api/document','/api/workspace','/api/discover','/api/local-platform','/api/browse','/api/save','/api/preview','/api/metadata-stamps','/api/common-modules','/api/create','/api/search','/api/usages','/api/bsl-definition','/api/check-object','/api/attribute-usage','/api/object-usage','/api/remove-object','/api/validate','/api/convert-xml','/api/syntax-help','/api/bsl','/api/pins','/api/session','/api/breakpoints','/api/ide-settings','/api/bsl-settings','/api/theme','/api/language','/api/form-look','/api/toolbar','/api/server-calls','/api/git-colors','/api/git-tree','/api/layout','/api/support','/api/criterion-fields','/api/events','/api/debug','/api/git','/api/git-history','/api/objects',
-                                                 '/api/mcp-proxy','/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename')
+                                                 '/api/mcp-proxy','/api/import-mode','/api/register-recorders','/api/attribute-rename-review','/api/attribute-rename','/api/methods')
                 or self.headers.get('Origin') != 'http://' + self.headers['Host']
                 or self.headers.get('X-1C-Editor') != '1'
                 or not upload and self.headers.get_content_type() != 'application/json'):
@@ -1295,6 +1296,9 @@ class Handler(WebFileHandler):
                     return
                 dump, _, _ = workspace.resolve(body.get('path', 'Configuration.xml'))
                 self.reply(search_code(dump, query, body.get("caseSensitive"), limit, workspace.nested(dump)))
+                return
+            if self.path == '/api/methods':
+                self.reply(mcp_methods.request(self, body))
                 return
             if self.path == '/api/usages':
                 self.reply(usages.request(workspace, body))
@@ -1620,10 +1624,7 @@ class Handler(WebFileHandler):
                     with self.server.writer:
                         payload = self.api(path,rel)
                 if path == "/api/module" and parse_qs(url.query).get("tabs") == ["1"]:
-                    # Compare the complete text with Monaco's LF model. Never wait for windows under the writer lock.
-                    text = payload["text"].replace("\r\n", "\n").replace("\r", "\n")
-                    payload["textSha256"] = revision(text.encode())
-                    payload["tabs"] = self.server.modules.states(rel, payload["textSha256"])
+                    payload.update(mcp_methods.tab_state(self.server.modules, rel, payload["text"]))
                 self.reply(payload)
             else:
                 file=(WEB/(path[1:] or 'index.html')).resolve()

@@ -12,6 +12,7 @@ import { debug } from "./mcpDebug.mjs";
 import { commonPicture, syntaxHelp } from "./mcpReference.mjs";
 import { registerDatabaseTools } from "./mcpDatabase.mjs";
 import { registerDumpTools } from "./mcpDump.mjs";
+import { registerMethodTools } from "./mcpMethods.mjs";
 import { registerExternalFolderTools } from "./mcpExternalFolder.mjs";
 import { registerExtensionProjectTools } from "./mcpExtensionProject.mjs";
 import { registerFormTools } from "./mcpForms.mjs";
@@ -49,7 +50,7 @@ const metadataTools = new Set([
   "get_metadata_details", "get_configuration_properties", "get_tool_guide",
 ]);
 // findScope checks projectName: mainProject, metadataProject or changedProject. With false the tool does it itself.
-function tool(name, description, schema, fn, findScope = mainProject) {
+function tool(name, description, schema, fn, findScope = mainProject, annotations) {
   if (metadataOnly && !metadataTools.has(name)) return;
   const createsProject = ["create_external_folder", "create_external_member", "create_extension_project", "import_infobase"].includes(name);
   const inputSchema = z.strictObject({
@@ -62,7 +63,7 @@ function tool(name, description, schema, fn, findScope = mainProject) {
     ...schema,
   });
   guides.set(name, { description, schema: z.toJSONSchema(inputSchema) });
-  server.registerTool(name, { description, inputSchema }, async ({ workspaceId: expected, ...args }, context) => {
+  server.registerTool(name, { description, inputSchema, annotations }, async ({ workspaceId: expected, ...args }, context) => {
     try {
       if (expected !== undefined && expected !== workspaceId)
         throw Error("workspaceId не соответствует подключению. Используйте MCP нужной рабочей области.");
@@ -527,7 +528,7 @@ tool(
 );
 tool(
   "read_module_source",
-  "Сохранённый текст модуля и revision для записи, строки с единицы. sourceOrigin=disk означает файл на диске, missing — файл ещё не создан (fileExists=false). textSha256 вычислен для всего текста в UTF-8 без BOM с LF. В tabs состояния вкладок как в check_module, edited означает отличный от сохранённого черновик. При readOnly=true правила поддержки запрещают запись.",
+  "Сохранённый текст модуля и revision для записи, строки с единицы. Если знаете имена методов, вызовите read_methods. sourceOrigin=disk означает файл на диске, missing — файл ещё не создан (fileExists=false). textSha256 вычислен для всего текста в UTF-8 без BOM с LF. В tabs состояния вкладок как в check_module, edited означает отличный от сохранённого черновик. При readOnly=true правила поддержки запрещают запись.",
   {
     ...moduleAddress,
     startLine: z.int().positive().default(1),
@@ -640,11 +641,12 @@ tool(
 );
 tool(
   "get_module_structure",
-  "Заголовки процедур и функций BSL по строкам.",
+  "Все процедуры и функции BSL в модуле. line — строка заголовка, endLine — конец метода. Для поиска по имени вызовите search_methods, для чтения выбранных методов — read_methods.",
   moduleAddress,
   (args) => moduleStructure(api, args),
   false,
 );
+registerMethodTools(tool, api, modulePath, page);
 tool(
   "search_in_code",
   "Ищет текст в сохранённых модулях BSL одного проекта. Передайте modulePath в read_module_source с тем же projectName. При readOnly=true правила поддержки запрещают запись. Непрочитанные файлы указаны в unread.",
