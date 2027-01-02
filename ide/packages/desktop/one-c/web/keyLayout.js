@@ -134,8 +134,7 @@ window.keyLayout = (() => {
    * A copy or a cut of nothing: WebKit would put an empty selection into the clipboard, and a row
    * that keeps no text of its own loses what the user copied before.
    */
-  function emptyCopy(event) {
-    const key = keyLetter(event);
+  function emptyCopy(event, key) {
     if (key !== "c" && key !== "x") return false;
     // The preview of a form passes on the keys of its frame: the text is selected there.
     const focused = event.target.ownerDocument.activeElement;
@@ -194,23 +193,19 @@ window.keyLayout = (() => {
   }
 
   // WebKit can consume Escape even in an empty search field, so the dialog gets no cancel.
-  function searchEscape(event, win, state) {
+  function searchEscape(event, win) {
     const field = event.target;
-    // Closing a nested dialog can return focus to a button in the parent.
-    if (!event.repeat) state.searchEscape = false;
-    else if (state.searchEscape && field.closest?.("dialog[open]")) return event.preventDefault();
     if (!field.matches?.("input[type=search]")) return;
     const dialog = field.closest("dialog");
     if (!dialog?.open) return;
     afterHandlers(event, win, dialog, () => {
       if (!dialog.open || field !== win.document.activeElement) return;
       event.preventDefault();
-      if (event.repeat || ignored(event)) return;
+      if (ignored(event)) return;
       if (field.value) {
         field.value = "";
         field.dispatchEvent(new win.Event("input", { bubbles: true }));
       } else {
-        state.searchEscape = true;
         if (dialog.dispatchEvent(new win.Event("cancel", { cancelable: true })) && dialog.open) dialog.close();
       }
     });
@@ -237,26 +232,37 @@ window.keyLayout = (() => {
 
   /** `panel` is the id of the detached panel that the window shows. */
   function install(win, panel) {
-    if (!webKit()) return;
+    const useWebKit = webKit();
     const mac = /Mac/.test(navigator.platform);
     const state = {};
     win.addEventListener("keydown", event => {
-      if (event.key === "Escape") return searchEscape(event, win, state);
-      if (ignored(event)) return;
+      if (event.key === "Escape") {
+        // Focus may already be back in the parent or in a new question. Stop both
+        // native cancel and handlers that close a dialog themselves (ask, module merge).
+        if (event.repeat && !ignored(event) && win.document.querySelector("dialog[open]")) {
+          event.preventDefault();
+          event.stopPropagation();
+        } else if (useWebKit) searchEscape(event, win);
+        return;
+      }
+      if (!useWebKit || ignored(event)) return;
       // Only Monaco needs the code of a Ctrl+Alt letter. Leave Alt out of the page fallback.
       if (event.altKey) {
         if (!mac && shortcut(event, mac) && letter(event.key)) correct(event, state);
         return;
       }
       if (letter(event.key)) state.latin = latin(event.key);
-      // Cmd on a Mac, Ctrl on Linux.
-      if (!shortcut(event, mac)) return;
+      // GTK also binds Cut to Shift+Delete, without Ctrl.
+      const shiftDelete = !mac && event.key === "Delete" && event.shiftKey && !event.ctrlKey && !event.metaKey;
+      if (!shiftDelete && !shortcut(event, mac)) return;
       // The layout of the window of a Mac is not touched: WebKit gives the key code itself.
       if (!mac) correct(event, state);
       const dialog = event.target.closest?.("dialog[open]");
       afterHandlers(event, win, dialog, () => {
         if (mac && fieldBoundary(event)) return;
-        if (emptyCopy(event)) return;
+        if (shiftDelete) return emptyCopy(event, "x");
+        if (!mac && event.key === "Insert" && !event.shiftKey) return emptyCopy(event, "c");
+        if (emptyCopy(event, keyLetter(event))) return;
         if (!mac && !panel && linuxEditorClipboard(event)) return;
         // In the main window the keys reach the menu by themselves.
         if (mac && panel && menuKey(event, panel)) return;
